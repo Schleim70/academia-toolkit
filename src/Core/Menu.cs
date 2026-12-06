@@ -17,6 +17,7 @@ namespace AcademiaMods
         private const string BusKey = "AcademiaModMenu.v1";
         private const string SettingsPage = "#settings";
         private const string ModsPage = "#mods";
+        private const string KeysPage = "#keys";
         private const int MenuWindowId = 0x5EED10;
 
         private static Hashtable _bus;
@@ -29,6 +30,7 @@ namespace AcademiaMods
         private MelonPreferences_Entry<bool> _showButtonEntry, _menuToastEntry;
         private MelonPreferences_Entry<string> _menuKeyEntry, _languageEntry, _pageEntry;
         private KeyCode _menuKey = KeyCode.F8;
+        private string _menuKeyName;
         private bool _menuOpen;
         private string _page;
         private Rect _btnRect, _panelRect;
@@ -56,6 +58,7 @@ namespace AcademiaMods
             _me["accent"] = ModAccent;
             _me["icon"] = new Func<Texture2D>(delegate { return LoadIcon("icon.png", ref _iconTex); });
             _me["draw"] = new Action(DrawMyPage);
+            _me["hotkeys"] = ModHotkeys();
             _me["enabled"] = new Func<bool>(delegate { return _enabledEntry.Value; });
             _me["setEnabled"] = new Action<bool>(delegate (bool v) { _enabledEntry.Value = v; _enabledEntry.Category.SaveToFile(false); if (!v) DisableNow(); });
             _me["badge"] = new Func<string>(delegate { return _problem == null ? ModBadge() : null; });
@@ -176,7 +179,8 @@ namespace AcademiaMods
             _menuKeyEntry = _menuCat.CreateEntry<string>("MenuKey", "F8", null, "Key that opens the menu (Unity KeyCode name)");
             _languageEntry = _menuCat.CreateEntry<string>("Language", "en", null, "Language code: en, de, es, fr, pt, ru, it, pl, tr, zh");
             _pageEntry = _menuCat.CreateEntry<string>("LastPage", "", null, "Internal: last opened page");
-            _menuKey = ParseKey(_menuKeyEntry.Value, KeyCode.F8);
+            _menuKeyName = _menuKeyEntry.Value;
+            _menuKey = ParseKey(_menuKeyName, KeyCode.F8);
             _page = _pageEntry.Value;
             ApplyLanguage();
         }
@@ -204,6 +208,11 @@ namespace AcademiaMods
         {
             if (!IsHost()) return;
             EnsureMenuPrefs();
+            if (_menuKeyEntry.Value != _menuKeyName)
+            {
+                _menuKeyName = _menuKeyEntry.Value;
+                _menuKey = ParseKey(_menuKeyName, KeyCode.F8);
+            }
             if (_menuKey != KeyCode.None && Input.GetKeyDown(_menuKey)) MenuKeyPressed();
             string req = _bus["request"] as string;
             if (req == null) return;
@@ -228,7 +237,7 @@ namespace AcademiaMods
 
         private string CurrentPage()
         {
-            if (_page == SettingsPage || _page == ModsPage) return _page;
+            if (_page == SettingsPage || _page == ModsPage || _page == KeysPage) return _page;
             foreach (Hashtable m in Mods()) if ((string)m["id"] == _page) return _page;
             return (string)Mods()[0]["id"];
         }
@@ -275,7 +284,7 @@ namespace AcademiaMods
                 Mathf.Round(Mathf.Clamp(_btnXEntry.Value * Screen.width, m, Mathf.Max(m, Screen.width - b - m))),
                 Mathf.Round(Mathf.Clamp(_btnYEntry.Value * Screen.height, m, Mathf.Max(m, Screen.height - b - m))), b, b);
 
-            float railH = Ui.S(46) * (Mods().Count + 2) + Ui.S(20);
+            float railH = Ui.S(46) * (Mods().Count + 3) + Ui.S(20);
             float full = Mathf.Min(Screen.height - m * 2, Mathf.Max(railH, _contentH + Ui.S(54)));
             if (Event.current.type == EventType.Repaint)
             {
@@ -380,12 +389,17 @@ namespace AcademiaMods
                 if (Ui.Click(cell)) OpenPage(id);
                 y += cellH;
             }
-            Rect gear = new Rect(0, Mathf.Max(y, h - Ui.S(52)), rail, cellH);
+            Rect gear = new Rect(0, Mathf.Max(y + cellH, h - Ui.S(52)), rail, cellH);
+            Rect keysCell = new Rect(0, gear.y - cellH, rail, cellH);
+            bool keysActive = page == KeysPage;
+            if (keysActive) Ui.Fill(new Rect(0, keysCell.y + Ui.S(9), Ui.S(4), Ui.S(28)), Ui.Chalk, Ui.S(2));
+            DrawKeysIcon(keysCell, keysActive || Ui.Hover(keysCell) ? Ui.Chalk : Ui.Dust);
+            if (Ui.Click(keysCell)) { _bindId = null; OpenPage(KeysPage); }
             if (page == SettingsPage) Ui.Fill(new Rect(0, gear.y + Ui.S(9), Ui.S(4), Ui.S(28)), Ui.Chalk, Ui.S(2));
             DrawSlidersIcon(gear, page == SettingsPage || Ui.Hover(gear) ? Ui.Chalk : Ui.Dust);
             if (Ui.Click(gear)) OpenPage(SettingsPage);
 
-            string title = current == null ? (page == ModsPage ? T("Installed mods") : T("Menu settings")) : (string)current["title"];
+            string title = current == null ? (page == ModsPage ? T("Installed mods") : page == KeysPage ? T("Hotkeys") : T("Menu settings")) : (string)current["title"];
             float hx = rail + Ui.S(14);
             if (current != null && Event.current.type == EventType.Repaint)
             {
@@ -397,6 +411,11 @@ namespace AcademiaMods
             {
                 DrawGridIcon(new Rect(hx, 0, Ui.S(24), head), Ui.Chalk);
                 hx += Ui.S(32);
+            }
+            else if (page == KeysPage)
+            {
+                DrawKeysIcon(new Rect(hx, 0, Ui.S(28), head), Ui.Chalk);
+                hx += Ui.S(36);
             }
             Ui.Text(new Rect(hx, 0, w - hx - Ui.S(50), head), title, 17, Ui.Chalk, TextAnchor.MiddleLeft, true);
             if (current != null)
@@ -431,7 +450,7 @@ namespace AcademiaMods
             {
                 try
                 {
-                    if (current == null) { if (page == ModsPage) DrawModsPage(); else DrawMenuSettings(); }
+                    if (current == null) { if (page == ModsPage) DrawModsPage(); else if (page == KeysPage) DrawKeysPage(); else DrawMenuSettings(); }
                     else ((Action)current["draw"])();
                 }
                 catch (Exception ex)

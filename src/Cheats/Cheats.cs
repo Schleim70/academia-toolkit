@@ -48,6 +48,13 @@ namespace AcademiaMods
             _cheatKey = ParseKey(_cheatKeyEntry.Value, KeyCode.F9);
         }
 
+        private static string[][] ModHotkeys()
+        {
+            return new string[][] { new string[] { "Open the Cheats page", "AcademiaMegaMod_Cheats", "CheatMenuKey", "F9" } };
+        }
+
+        private string _cheatKeyName;
+
         private void ModWarm() { if (_problem == null) FindCheatApi(); }
         private void ModOff() { _freezeMoney = false; }
         private void ModQuit() { }
@@ -66,6 +73,11 @@ namespace AcademiaMods
         private void ModUpdate()
         {
             EnsureFunds();
+            if (_cheatKeyEntry != null && _cheatKeyEntry.Value != _cheatKeyName)
+            {
+                _cheatKeyName = _cheatKeyEntry.Value;
+                _cheatKey = ParseKey(_cheatKeyName, KeyCode.F9);
+            }
             if (_cheatKey != KeyCode.None && Input.GetKeyDown(_cheatKey)) CheatKeyPressed();
             if (_researchConfirm && Time.unscaledTime > _researchConfirmUntil) _researchConfirm = false;
 

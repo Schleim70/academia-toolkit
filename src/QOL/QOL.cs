@@ -30,6 +30,8 @@ namespace AcademiaMods
         }
 
         private void ModGuiEvent(Event e) { }
+        private static string[][] ModHotkeys() { return null; }
+
         private void ModWarm() { if (_problem == null) InitRepair(); }
         private void ModOff() { }
         private void ModQuit() { }

@@ -32,7 +32,7 @@ $refs = @(
 ) | ForEach-Object { "/r:" + (Join-Path $lib $_) }
 
 foreach ($m in $mods) {
-    $src = @("Core\Core.cs", "Core\Ui.cs", "Core\Menu.cs", "Core\Lang.cs", "Core\ModList.cs", "$($m.Dir)\*.cs")
+    $src = @("Core\Core.cs", "Core\Ui.cs", "Core\Menu.cs", "Core\Lang.cs", "Core\ModList.cs", "Core\Hotkeys.cs", "$($m.Dir)\*.cs")
     if ($m.Funds) { $src += "Core\Funds.cs" }
     $src = $src | ForEach-Object { Join-Path $root "src\$_" }
     & $csc /nologo /noconfig /nostdlib+ /target:library /optimize+ /codepage:65001 `

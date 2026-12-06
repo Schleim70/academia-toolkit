@@ -55,6 +55,13 @@ namespace AcademiaMods
             InitAiScaling();
         }
 
+        private static string[][] ModHotkeys()
+        {
+            return new string[][] { new string[] { "Pause or resume", "AcademiaSpeedMod", "PauseKey", "Pause" } };
+        }
+
+        private string _pauseKeyName;
+
         private void ModWarm() { }
 
         private void ModOff()
@@ -206,6 +213,11 @@ namespace AcademiaMods
         private void ModUpdate()
         {
             _inResume = false;
+            if (_pauseKeyEntry != null && _pauseKeyEntry.Value != _pauseKeyName)
+            {
+                _pauseKeyName = _pauseKeyEntry.Value;
+                _pauseKey = ParseKey(_pauseKeyName, KeyCode.Pause);
+            }
             float cur = CurrentScale();
             if (cur > 0.5f) _lastNonZeroScale = Mathf.RoundToInt(cur);
 
