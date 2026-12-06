@@ -1,0 +1,20 @@
+:root { --board: #1d2f2a; --card: #263d36; --line: #3a564d; --chalk: #f4f1e6; --dust: #a9bdb4; --tassel: #f2c14b; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--board); color: var(--chalk); font: 16px/1.45 "Segoe UI", system-ui, sans-serif; padding: 40px 16px; }
+main, header { max-width: 980px; margin: 0 auto; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 28px; }
+h1 { font-size: 28px; font-weight: 650; margin-right: auto; }
+main { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+article { background: var(--card); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; }
+.big svg { display: block; margin-bottom: 20px; }
+h2 { font-size: 19px; font-weight: 650; }
+p { color: var(--dust); margin-bottom: 20px; }
+.foot { margin-top: auto; display: flex; align-items: center; gap: 8px; }
+.small { display: flex; align-items: center; gap: 8px; margin-right: auto; }
+button, select { font: inherit; font-size: 14px; color: var(--chalk); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+select { background: var(--card); }
+button:hover { background: var(--line); }
+#all { background: var(--tassel); border-color: var(--tassel); color: #2b2206; font-weight: 600; }
+#all:hover { background: #ffd36a; }
+:focus-visible { outline: 2px solid var(--tassel); outline-offset: 2px; }
+label { color: var(--dust); font-size: 14px; display: flex; align-items: center; gap: 8px; }

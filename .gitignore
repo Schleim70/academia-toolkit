@@ -1,0 +1,5 @@
+lib/
+bin/
+release/
+archive/
+*.user
