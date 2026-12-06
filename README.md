@@ -1,47 +1,57 @@
-# Academia Mods (MelonLoader)
+# Academia Toolkit
 
-Three standalone mods for *Academia: School Simulator* (v1.0.42, Unity Mono, MelonLoader 0.7.x).
-Every DLL works on its own. If several are installed they share **one** round button in the game.
+Three small mods for **Academia: School Simulator** (tested with version 1.0.42), built on [MelonLoader](https://melonwiki.xyz) 0.7.x.
+Each mod is a single DLL and works on its own. If you install several, they share **one** round button in the game.
 
-| DLL | Mod | What it does |
-|---|---|---|
-| `AcademiaFastForward.dll` | Fast Forward | Game speed up to 100x, plus fixes so lessons, walking and AI keep working at high speed |
-| `AcademiaQOL.dll` | QOL | Repair everything in one click (costs money), auto events, faster loading, skip intro/calendar, hide the welcome popup |
-| `AcademiaCheats.dll` | Cheats | Money (any amount, freeze, keep a minimum), set prestige, complete all research |
+| Mod | What it does |
+|---|---|
+| **Fast Forward** | Game speed up to 100x, plus fixes so lessons, walking and AI keep working at high speed |
+| **QOL** | Repair everything in one click (costs money), accept and decide events automatically, faster loading, skip the intro and day animation, hide the welcome popup |
+| **Cheats** | Add, remove or set money (any amount), freeze money, keep a minimum, set prestige, complete all research |
 
-`AcademiaToolkit-1.0.0.zip` contains all three.
+The menu is available in English, Deutsch, Español, Français, Português, Русский, Italiano, Polski, Türkçe and 中文.
+The translations are not checked by native speakers. Corrections are welcome.
+
+This is an unofficial fan project. It is not made by or affiliated with the developers of the game.
+
+## Requirements
+- Academia: School Simulator on PC
+- MelonLoader 0.7.x installed in the game folder (see the MelonLoader wiki)
 
 ## Installation
-Extract a ZIP from `release\` into the game folder. Delete any old `AcademiaMegaMod.dll` / `AcademiaSpeedMod.dll`
-(and the earlier test DLLs `AcademiaSpeed`, `AcademiaAutoEvents`, `AcademiaFastLoading`, `AcademiaMoney`, `AcademiaRepairAll`)
-from `Mods\`. While the two big old ones are present the new mods stay off.
+1. Download a ZIP from the [Releases](../../releases) page. `AcademiaToolkit` contains all three mods, the others contain one each.
+2. Extract it into the game folder. The DLLs end up in `Mods\`.
+3. Start the game. At the main menu you will see "3 mods loaded" at the bottom.
 
-## Use
-- Round button: click = open/close, drag = move. **F8** does the same, **F9** opens the Cheats page.
-- Slider icon at the bottom of the menu: size, language (English, Deutsch, Español, Français, Português, Русский, Italiano, Polski, Türkçe, 中文), button and short messages.
-- Speed: 1–9, 0 = normal, +/− = finer, Pause key = pause.
-- Cheats: type an amount (`250000`, `1.5m`, `20k`) and press Add / Remove / Set. "Complete all research" needs a second click to confirm.
-- Settings live in `UserData\MelonPreferences.cfg` (`AcademiaModMenu`, `AcademiaSpeedMod`, `AcademiaMegaMod_Fixes`,
-  `AcademiaMegaMod_Events`, `AcademiaMegaMod_Transitions`, `AcademiaQOL`, `AcademiaMegaMod_Cheats`).
+To remove a mod, delete its DLL from `Mods\`. You can also switch a mod off in the mod list (see below).
 
-## Build
-The build needs reference DLLs from your own game folder (not included in this repository):
-```
-.\setup-lib.ps1 -GameDir "<path to the game folder>"
-```
-```
-.\build.ps1            # DLLs into bin\
-.\build.ps1 -Package   # ZIPs and logos into release\
-.\build.ps1 -Install   # into the game's Mods folder (the game must be closed)
-```
-Uses `csc.exe` from .NET Framework 4 (C# 5), no SDK needed.
+## Using the mods
+- **Round button** in the corner: click to open or close the menu, drag to move it. **F8** does the same, **F9** opens the Cheats page.
+- **Left bar of the menu:** the four-square icon lists all installed MelonLoader mods and lets you switch the Academia mods on or off. The slider icon at the bottom opens the menu settings (size, language, button, short messages).
+- **Speed:** keys 1–9, 0 = normal, +/− = finer, Pause key = pause.
+- **Cheats:** type an amount (`250000`, `1.5m`, `20k`) and press Add, Remove or Set. "Complete all research" needs a second click to confirm.
+- Settings are stored in `UserData\MelonPreferences.cfg`.
 
-## Layout
-- `src\Core` is compiled into every DLL: `Core.cs` (game access, keys), `Ui.cs` (controls), `Menu.cs` (button and window),
-  `Lang.cs` (10 languages; English text is the key). `Funds.cs` only in QOL and Cheats.
-- **Shared button:** each mod registers in a list (`AppDomain` data, key `AcademiaModMenu.v1`). The DLL with the highest
-  `MenuVersion` draws button and window, the others only provide their page. Do not change the list format,
-  otherwise old and new DLLs stop understanding each other.
-- `src\FastForward`, `src\QOL`, `src\Cheats`: one folder per mod. Every fix is explained at the top of its file.
-- `logos\index.html`: all logos (SVG in `logos.js`) with PNG/SVG download. `logos\png` is embedded into the DLLs.
-- `archive\`: the old combined mod 2.0 with its settings, and a backup of the saves from 2026-12-06.
+## Good to know
+- Back up your saves before using any mod.
+- "Lighter AI at high speed" in Fast Forward is **experimental**. It is off by default. Students may arrive late or learn less while it is on.
+- Switching a mod off takes effect at once. Switching it back on needs a game restart.
+- The mods only change the game while it is running. Nothing in the game files is modified.
+
+## Building from source
+You need Windows and the .NET Framework 4 compiler (`csc.exe`, already part of Windows). No SDK is required.
+
+```
+.\setup-lib.ps1 -GameDir "<path to the game folder>"   # copies reference DLLs from your own game into lib\
+.\build.ps1                                            # DLLs into bin\
+.\build.ps1 -Package                                   # ZIPs and logos into release\
+.\build.ps1 -Install                                   # into the game's Mods folder (the game must be closed)
+```
+
+## Project layout
+- `src\Core`: compiled into every DLL. Game access, menu, controls, languages and the mod list.
+- `src\FastForward`, `src\QOL`, `src\Cheats`: one folder per mod.
+- `logos`: the logos (SVG source in `logos.js`, PNGs in `logos\png`, which are embedded into the DLLs).
+
+The menu is shared between the DLLs through a small list in the application domain (key `AcademiaModMenu.v1`).
+The DLL with the highest menu version draws the button and window, the others only provide their page. Do not change the format of that list, otherwise DLLs from different versions stop understanding each other.
