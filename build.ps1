@@ -60,10 +60,10 @@ if ($Package) {
         finally { $z.Dispose() }
     }
     foreach ($m in $mods) {
-        New-ModZip (Join-Path $rel "$($m.Name)-1.0.0.zip") @($m.Name)
+        New-ModZip (Join-Path $rel "$($m.Name)-1.1.0.zip") @($m.Name)
         Copy-Item (Join-Path $png "$($m.Name)-512.png") (Join-Path $rel "$($m.Name).png") -Force
     }
-    New-ModZip (Join-Path $rel "$bundleName-1.0.0.zip") ($mods | ForEach-Object { $_.Name })
+    New-ModZip (Join-Path $rel "$bundleName-1.1.0.zip") ($mods | ForEach-Object { $_.Name })
     Copy-Item (Join-Path $png "$bundleName-512.png") (Join-Path $rel "$bundleName.png") -Force
     Write-Host "Packages -> release\"
 }

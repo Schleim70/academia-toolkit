@@ -3,7 +3,7 @@ using System;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia QOL", "1.0.0", "Louis")]
+[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia QOL", "1.1.0", "Louis")]
 
 namespace AcademiaMods
 {

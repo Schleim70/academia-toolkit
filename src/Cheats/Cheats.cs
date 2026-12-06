@@ -6,7 +6,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia Cheats", "1.0.0", "Louis")]
+[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia Cheats", "1.1.0", "Louis")]
 
 namespace AcademiaMods
 {

@@ -7,7 +7,7 @@ using MelonLoader;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
-[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia Fast Forward", "1.0.0", "Louis")]
+[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia Fast Forward", "1.1.0", "Louis")]
 
 namespace AcademiaMods
 {
