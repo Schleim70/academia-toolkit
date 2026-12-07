@@ -73,7 +73,7 @@ namespace AcademiaMods
 
         private static bool PlanningBoostActive()
         {
-            return _walkFixOn && !_fpsThrottled && !_planFixBroken;
+            return HighSpeedFixesLive() && !_fpsThrottled && !_planFixBroken;
         }
 
         private static void DomainExecutePostfix(object __instance)
@@ -105,7 +105,7 @@ namespace AcademiaMods
 
         private static bool TimedWaitEnterPrefix(object __instance, float ___waitTime)
         {
-            if (!PlanningBoostActive()) return true;
+            if (!PlanningBoostActive() && !(SpareSkipsReplanWait() && !_planFixBroken)) return true;
             if (___waitTime < 0.03f || ___waitTime > 0.04f) return true;
             try
             {

@@ -1,9 +1,8 @@
-
 using System;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia QOL", "1.1.0", "Louis")]
+[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia QOL", "1.2.0", "Louis")]
 
 namespace AcademiaMods
 {
@@ -12,13 +11,14 @@ namespace AcademiaMods
         private const string ModId = "qol";
         private const string ModTitle = "QOL";
         private const int ModOrder = 20;
-        private static readonly Color ModAccent = new Color32(0x2E, 0x8F, 0xE0, 0xFF);
+        private static readonly Color ModAccent = new Color32(0x57, 0xB0, 0xFF, 0xFF);
 
         private void ModInit()
         {
             InitEvents();
             InitTransitions();
             InitWelcome();
+            InitGraphics();
         }
 
         private void ModUpdate()
@@ -27,27 +27,40 @@ namespace AcademiaMods
             UpdateEvents();
             UpdateFastLoading();
             UpdateWelcome();
+            UpdateGraphics();
         }
 
         private void ModGuiEvent(Event e) { }
         private static string[][] ModHotkeys() { return null; }
 
         private void ModWarm() { if (_problem == null) InitRepair(); }
-        private void ModOff() { }
+        private void ModOff()
+        {
+            if (_frameApplied || _bgThrottled)
+            {
+                QualitySettings.vSyncCount = _gameVSync;
+                Application.targetFrameRate = _gameLimit;
+                _frameApplied = _bgThrottled = false;
+            }
+            if (!_fpsUncapped) return;
+            QualitySettings.vSyncCount = _savedVSync;
+            Application.targetFrameRate = _savedTargetFps;
+            _fpsUncapped = false;
+        }
         private void ModQuit() { }
         private string ModBadge() { return null; }
 
-        private void ModPage()
+        private static string[] ModTabs()
         {
-            Ui.Section(Ic.Repair, T("Repair"));
-            RepairPage();
-            Ui.Section(Ic.Events, T("Events"));
-            EventsPage();
-            Ui.Section(Ic.Loading, T("Loading and menus"));
-            LoadingPage();
-            Ui.BeginCard();
-            SaveToggle(_hideWelcomeEntry, _qolCat, T("Hide the welcome message"), T("The popup in the main menu"));
-            Ui.EndCard();
+            return new string[] { T("Repair"), T("Events"), T("Loading"), T("Frame rate") };
+        }
+
+        private void ModPage(int tab)
+        {
+            if (tab == 1) EventsPage();
+            else if (tab == 2) LoadingPage();
+            else if (tab == 3) GraphicsPage();
+            else RepairPage();
         }
     }
 }

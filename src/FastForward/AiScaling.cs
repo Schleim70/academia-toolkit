@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
 using MelonLoader;
+using UnityEngine;
 
 namespace AcademiaMods
 {
@@ -48,7 +49,13 @@ namespace AcademiaMods
                 Type t = AccessTools.TypeByName(typeName);
                 MethodInfo m = t == null ? null : AccessTools.Method(t, method);
                 if (m == null) { LoggerInstance.Warning("Not found: " + typeName + "." + method); return 0; }
+                _constSitesReplaced = 0;
                 HarmonyInstance.Patch(m, null, null, new HarmonyMethod(typeof(AcademiaMod), transpiler));
+                if (_constSitesReplaced == 0)
+                {
+                    LoggerInstance.Warning("Game code differs, left unchanged: " + typeName + "." + method);
+                    return 0;
+                }
                 return 1;
             }
             catch (Exception e)
@@ -67,9 +74,9 @@ namespace AcademiaMods
                 try { scale = CurrentScale(); } catch { scale = 1f; }
                 if (scale > 6.5f)
                 {
-                    if (_fpsSmoothed < 20f) _fpsThrottled = true;
-                    else if (_fpsSmoothed > 35f) _fpsThrottled = false;
-                    float target = Math.Min(scale / 6f, _lightAiEntry.Value ? 1.5f : 4f);
+                    if (_fpsSmoothed < 30f) _fpsThrottled = true;
+                    else if (_fpsSmoothed > 45f) _fpsThrottled = false;
+                    float target = Math.Min(scale / 6f, _lightAiEntry.Value ? 1.5f : 3f);
                     if (_fpsThrottled) target = 1f;
 
                     float step = 0.5f * UnityEngine.Time.unscaledDeltaTime;
@@ -78,57 +85,77 @@ namespace AcademiaMods
             }
             _aiFactor = f;
             _curScale = scale;
-            _walkFixOn = _aiScaleEntry != null && _aiScaleEntry.Value && scale > 6.5f;
+            bool walk = _aiScaleEntry != null && _aiScaleEntry.Value && scale > 6.5f;
+            if (walk != _walkFixOn) LoggerInstance.Msg(walk ? "High-speed walking fixes on (" + Mathf.RoundToInt(scale) + "x)" : "High-speed walking fixes off");
+            _walkFixOn = walk;
+            _aiUpdatedFrame = UnityEngine.Time.frameCount;
             _goapBudget = (int)(GOAP_BASE * f);
             _slotBudget = (int)(SLOT_BASE * f);
 
             _busDelay = scale > 6.5f ? Math.Max(0.3f, BUS_BASE_DELAY * 6f / scale) : BUS_BASE_DELAY;
         }
 
-        private static int GoapBudget() { return _goapBudget; }
-        private static int SlotBudget() { return _slotBudget; }
-        private static float BusDelay() { return _busDelay; }
+        private static int _aiUpdatedFrame = -10;
 
-        private static IEnumerable<CodeInstruction> ReplaceIntConst(IEnumerable<CodeInstruction> instructions, int value, string getter)
+        // The high-speed fixes only count while the speed check above ran in the last frames.
+        // If the update stops (error, mod switched off, no save loaded) they switch themselves off.
+        private static bool HighSpeedFixesLive()
         {
-            MethodInfo g = AccessTools.Method(typeof(AcademiaMod), getter);
+            return _walkFixOn && UnityEngine.Time.frameCount - _aiUpdatedFrame <= 2;
+        }
+
+        private static void ResetHighSpeedFixes()
+        {
+            _walkFixOn = false;
+            _curScale = 1f;
+            _aiFactor = 1f;
+            _goapBudget = GOAP_BASE;
+            _slotBudget = SLOT_BASE;
+            _busDelay = BUS_BASE_DELAY;
+        }
+
+        private static int GoapBudget() { return Math.Max(HighSpeedFixesLive() ? _goapBudget : GOAP_BASE, SpareGoapBudget(GOAP_BASE)); }
+        private static int SlotBudget() { return Math.Max(HighSpeedFixesLive() ? _slotBudget : SLOT_BASE, SpareSlotBudget(SLOT_BASE)); }
+        private static float BusDelay() { return HighSpeedFixesLive() ? _busDelay : BUS_BASE_DELAY; }
+
+        private static int _constSitesReplaced;
+
+        // Replaces a constant with a call to the getter, but only when the method contains it
+        // exactly as often as expected (game v1.0.42: SinglePass 2x 400, slot update 1x 200,
+        // CheckTime 1x 2f). Otherwise the constant may mean something else and nothing is changed.
+        private static List<CodeInstruction> ReplaceConst(IEnumerable<CodeInstruction> instructions, OpCode op, object value,
+            int expected, string getter)
+        {
+            List<CodeInstruction> list = new List<CodeInstruction>(instructions);
             int n = 0;
-            foreach (CodeInstruction ins in instructions)
+            foreach (CodeInstruction ins in list)
+                if (ins.opcode == op && value.Equals(ins.operand)) n++;
+            if (n != expected) return list;
+
+            MethodInfo g = AccessTools.Method(typeof(AcademiaMod), getter);
+            foreach (CodeInstruction ins in list)
             {
-                if (ins.opcode == OpCodes.Ldc_I4 && ins.operand is int && (int)ins.operand == value)
-                {
-                    ins.opcode = OpCodes.Call;
-                    ins.operand = g;
-                    n++;
-                }
-                yield return ins;
+                if (ins.opcode != op || !value.Equals(ins.operand)) continue;
+                ins.opcode = OpCodes.Call;
+                ins.operand = g;
+                _constSitesReplaced++;
             }
+            return list;
         }
 
         private static IEnumerable<CodeInstruction> GoapSinglePassTranspiler(IEnumerable<CodeInstruction> instructions)
         {
-            return ReplaceIntConst(instructions, GOAP_BASE, "GoapBudget");
+            return ReplaceConst(instructions, OpCodes.Ldc_I4, GOAP_BASE, 2, "GoapBudget");
         }
 
         private static IEnumerable<CodeInstruction> SlotUpdateTranspiler(IEnumerable<CodeInstruction> instructions)
         {
-            return ReplaceIntConst(instructions, SLOT_BASE, "SlotBudget");
+            return ReplaceConst(instructions, OpCodes.Ldc_I4, SLOT_BASE, 1, "SlotBudget");
         }
 
         private static IEnumerable<CodeInstruction> BusCheckTimeTranspiler(IEnumerable<CodeInstruction> instructions)
         {
-            MethodInfo g = AccessTools.Method(typeof(AcademiaMod), "BusDelay");
-            int n = 0;
-            foreach (CodeInstruction ins in instructions)
-            {
-                if (ins.opcode == OpCodes.Ldc_R4 && ins.operand is float && (float)ins.operand == BUS_BASE_DELAY)
-                {
-                    ins.opcode = OpCodes.Call;
-                    ins.operand = g;
-                    n++;
-                }
-                yield return ins;
-            }
+            return ReplaceConst(instructions, OpCodes.Ldc_R4, BUS_BASE_DELAY, 1, "BusDelay");
         }
     }
 }

@@ -31,7 +31,7 @@ namespace AcademiaMods
             try
             {
                 if (___cachedAnimation == null) return;
-                float speed = _walkFixOn ? Mathf.Max(1f, _curScale) : 1f;
+                float speed = HighSpeedFixesLive() ? Mathf.Max(1f, _curScale) : 1f;
                 foreach (AnimationState st in ___cachedAnimation)
                     if (st != null && st.speed != speed) st.speed = speed;
                 if (speed > 1f) _animsSpedUp++;

@@ -150,10 +150,15 @@ namespace AcademiaMods
 
         private void UpdateFastLoading()
         {
+            // Once the school is running the loading screen is over, even if the game never
+            // sent its "loading closed" signal. Otherwise VSync would stay off in the game.
+            if (_loadingOpen && InGame() && CurrentScale() > 0.001f && Time.unscaledTime - _loadingOpenedAt > 2f)
+                OnLoadingScreenClosed(null);
             bool want = _fastLoadingEntry != null && _fastLoadingEntry.Value && _loadingOpen
-                        && Time.unscaledTime - _loadingOpenedAt < 600f;
+                        && Time.unscaledTime - _loadingOpenedAt < 120f;
             if (want && !_fpsUncapped)
             {
+                MelonLogger.Msg("Loading: frame limit lifted");
                 _savedVSync = QualitySettings.vSyncCount;
                 _savedTargetFps = Application.targetFrameRate;
                 QualitySettings.vSyncCount = 0;
@@ -165,27 +170,27 @@ namespace AcademiaMods
                 QualitySettings.vSyncCount = _savedVSync;
                 Application.targetFrameRate = _savedTargetFps;
                 _fpsUncapped = false;
+                MelonLogger.Msg("Loading: frame limit restored (VSync " + _savedVSync + ", limit " + _savedTargetFps + ")");
             }
         }
 
         private void LoadingPage()
         {
-            Ui.BeginCard();
-            bool fast = Ui.Toggle(_fastLoadingEntry.Value && _turboLoadEntry.Value, T("Load faster"), T("No FPS limit, more work per frame"), Ic.Speed, Ui.Dust);
+            Ui.BeginList();
+            bool fast = Ui.Toggle(_fastLoadingEntry.Value && _turboLoadEntry.Value, T("Load faster"), T("No FPS limit, more work per frame"));
             if (fast != (_fastLoadingEntry.Value && _turboLoadEntry.Value))
             {
                 _fastLoadingEntry.Value = fast;
                 _turboLoadEntry.Value = fast;
                 _trCat.SaveToFile(false);
             }
-            Ui.EndCard();
-            Ui.BeginCard();
             SaveToggle(_skipIntroEntry, _trCat, T("Skip the studio logo"), null);
             SaveToggle(_skipCalendarEntry, _trCat, T("Skip the new-day animation"), null);
             SaveToggle(_fastFadeEntry, _trCat, T("Short fades"), null);
-            Ui.EndCard();
+            SaveToggle(_hideWelcomeEntry, _qolCat, T("Hide the welcome message"), T("The popup in the main menu"));
             if (_lastLoadSeconds > 0f)
                 Ui.KeyValue(T("Last loading screen"), _lastLoadSeconds.ToString("0.0") + " s", Ui.Chalk);
+            Ui.EndList();
         }
     }
 }

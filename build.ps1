@@ -1,4 +1,4 @@
-﻿# Builds each Academia mod as its own DLL, without the .NET SDK (uses csc.exe from .NET Framework 4, C# 5).
+# Builds each Academia mod as its own DLL, without the .NET SDK (uses csc.exe from .NET Framework 4, C# 5).
 #   .\build.ps1             all DLLs into bin\
 #   .\build.ps1 -Package    also one ZIP per mod plus a bundle ZIP into release\
 #   .\build.ps1 -Install    copy the DLLs into the game's Mods folder (the game must be closed)
@@ -56,14 +56,15 @@ if ($Package) {
             foreach ($n in $names) {
                 [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Join-Path $out "$n.dll"), "Mods/$n.dll") | Out-Null
             }
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Join-Path $root "LICENSE"), "Mods/AcademiaToolkit-LICENSE.txt") | Out-Null
         }
         finally { $z.Dispose() }
     }
     foreach ($m in $mods) {
-        New-ModZip (Join-Path $rel "$($m.Name)-1.1.0.zip") @($m.Name)
+        New-ModZip (Join-Path $rel "$($m.Name)-1.2.0.zip") @($m.Name)
         Copy-Item (Join-Path $png "$($m.Name)-512.png") (Join-Path $rel "$($m.Name).png") -Force
     }
-    New-ModZip (Join-Path $rel "$bundleName-1.1.0.zip") ($mods | ForEach-Object { $_.Name })
+    New-ModZip (Join-Path $rel "$bundleName-1.2.0.zip") ($mods | ForEach-Object { $_.Name })
     Copy-Item (Join-Path $png "$bundleName-512.png") (Join-Path $rel "$bundleName.png") -Force
     Write-Host "Packages -> release\"
 }

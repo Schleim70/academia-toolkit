@@ -47,7 +47,7 @@ namespace AcademiaMods
                 object named = _mTwTimeRefName.Invoke(__instance, null);
                 string tl = named == null ? null : _pNamedStringValue.GetValue(named, null) as string;
                 float dur = (float)_mTwWaitDuration.Invoke(__instance, null);
-                if (IsRealTimeTimeline(tl) && dur > 0f && _walkFixOn && _curScale > 1f)
+                if (IsRealTimeTimeline(tl) && dur > 0f && HighSpeedFixesLive() && _curScale > 1f)
                 {
                     object timer = _fTwTimer.GetValue(__instance);
                     if (timer != null) _mTimerReset.Invoke(timer, new object[] { dur / _curScale });

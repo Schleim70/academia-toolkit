@@ -6,7 +6,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia Cheats", "1.1.0", "Louis")]
+[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia Cheats", "1.2.0", "Louis")]
 
 namespace AcademiaMods
 {
@@ -15,7 +15,7 @@ namespace AcademiaMods
         private const string ModId = "cheats";
         private const string ModTitle = "Cheats";
         private const int ModOrder = 30;
-        private static readonly Color ModAccent = new Color32(0x2F, 0xA6, 0x5A, 0xFF);
+        private static readonly Color ModAccent = new Color32(0x4F, 0xD0, 0x80, 0xFF);
 
         private static readonly int[] Amounts = { 10000, 100000, 1000000, 10000000 };
         private static readonly string[] AmountNames = { "10k", "100k", "1M", "10M" };
@@ -62,7 +62,7 @@ namespace AcademiaMods
 
         private void CheatKeyPressed()
         {
-            if (FirstReport(_cheatKey) && TypingTarget() == null) RequestMyPage();
+            if (FirstReport(_cheatKey) && !KeyIsTyping(_cheatKey)) RequestMyPage();
         }
 
         private void ModGuiEvent(Event e)
@@ -224,7 +224,12 @@ namespace AcademiaMods
             catch (Exception e) { MelonLogger.Error("Complete research failed: " + e); Toast(T("Failed, see log"), Ui.Warn); }
         }
 
-        private void ModPage()
+        private static string[] ModTabs()
+        {
+            return new string[] { T("Money"), T("School") };
+        }
+
+        private void ModPage(int tab)
         {
             if (!_fundsApiOk)
             {
@@ -233,68 +238,81 @@ namespace AcademiaMods
             }
             FindCheatApi();
             int funds = GetFunds();
-            bool loaded = funds != NoFunds;
-            bool enter;
+            if (tab == 1) SchoolTab(funds != NoFunds); else MoneyTab(funds, funds != NoFunds);
+            Ui.Note(T("Changes apply to your save.")
+                + (_cheatKey != KeyCode.None ? " " + T("{0} opens this page.", _cheatKey) : ""), Ui.Dust);
+        }
 
-            Ui.Section(Ic.Money, T("Money"));
+        private void MoneyTab(int funds, bool loaded)
+        {
+            bool enter;
             Ui.BeginCard();
-            Ui.Text(Ui.Line(40), loaded ? "$" + FormatMoney(funds) : T("No save loaded"),
-                loaded ? 26 : 14, loaded ? Ui.Chalk : Ui.Dust, TextAnchor.MiddleLeft, loaded);
-            Ui.Space(4);
-            _amountText = Ui.AmountField(Ui.Line(34), _amountText, "AcademiaAmount", out enter);
-            if (enter && loaded) ChangeFunds("add");
+            Ui.Text(Ui.Line(54), loaded ? "$" + FormatMoney(funds) : T("No save loaded"),
+                loaded ? 38 : 20, loaded ? Ui.Chalk : Ui.Dust, TextAnchor.MiddleLeft, true);
             Ui.Space(6);
-            Rect[] m = Ui.Row(32, 1, 1, 1);
-            if (Ui.Button(m[0], T("Add"), false, loaded)) ChangeFunds("add");
-            if (Ui.Button(m[1], T("Remove"), false, loaded)) ChangeFunds("remove");
-            if (Ui.Button(m[2], T("Set"), false, loaded)) ChangeFunds("set");
-            Ui.Space(6);
-            Rect[] c = Ui.Row(32, 1, 1, 1, 1);
+            Rect[] quick = Ui.Row(38, 1, 1, 1, 1);
             for (int i = 0; i < Amounts.Length; i++)
-                if (Ui.Button(c[i], "+" + AmountNames[i], false, loaded)) AddFunds(Amounts[i]);
-            Ui.Space(4);
-            Ui.Note(T("Type an amount like 250000, 1.5m or 20k."), Ui.Dust);
+                if (Ui.Button(quick[i], "+" + AmountNames[i], false, loaded)) AddFunds(Amounts[i]);
             Ui.EndCard();
 
             Ui.BeginCard();
+            _amountText = Ui.AmountField(Ui.Line(42), _amountText, "AcademiaAmount", out enter);
+            if (enter && loaded) ChangeFunds("add");
+            Ui.Space(8);
+            Rect[] m = Ui.Row(38, 1, 1, 1);
+            if (Ui.Button(m[0], T("Add"), true, loaded)) ChangeFunds("add");
+            if (Ui.Button(m[1], T("Remove"), false, loaded)) ChangeFunds("remove");
+            if (Ui.Button(m[2], T("Set"), false, loaded)) ChangeFunds("set");
+            Ui.Space(8);
+            Ui.Note(T("Type an amount like 250000, 1.5m or 20k."), Ui.Dust);
+            Ui.EndCard();
+
+            Ui.BeginList();
             bool frz = Ui.Toggle(_freezeMoney, T("Freeze money"),
-                _freezeMoney ? T("Never below ${0}", FormatMoney(_frozenAmount)) : T("Nothing costs money anymore"), Ic.Lock, Ui.Dust);
+                _freezeMoney ? T("Never below ${0}", FormatMoney(_frozenAmount)) : T("Nothing costs money anymore"));
             if (frz != _freezeMoney && loaded)
             {
                 _freezeMoney = frz;
                 _frozenAmount = funds;
             }
             SaveToggle(_infiniteMoneyEntry, _cheatCat, T("Keep a minimum"),
-                T("Never below ${0}", FormatMoney(_infiniteMoneyMinEntry.Value)), Ic.Money);
-            long minAmount;
-            if (Ui.Button(Ui.Line(28), T("Use the amount above as the minimum"), false, ParseAmount(_amountText, out minAmount) && minAmount > 0))
+                T("Never below ${0}", FormatMoney(_infiniteMoneyMinEntry.Value)));
+            if (_infiniteMoneyEntry.Value)
             {
-                _infiniteMoneyMinEntry.Value = (int)minAmount;
-                _cheatCat.SaveToFile(false);
+                long min;
+                if (Ui.Button(Ui.Line(36), T("Use the amount above as the minimum"), false, ParseAmount(_amountText, out min) && min > 0))
+                {
+                    _infiniteMoneyMinEntry.Value = (int)min;
+                    _cheatCat.SaveToFile(false);
+                }
+                Ui.Space(10);
             }
-            Ui.EndCard();
+            Ui.EndList();
+        }
 
-            int prestige = GetPrestige();
+        private void SchoolTab(bool loaded)
+        {
+            bool enter;
             if (_sPrestigeDispatch != null)
             {
-                Ui.Section(Ic.Star, T("Prestige"));
+                int prestige = GetPrestige();
+                Ui.Section(T("Prestige"));
                 Ui.BeginCard();
-                Ui.KeyValue(T("Current prestige"), prestige == NoFunds ? "–" : prestige.ToString(), Ui.Chalk);
-                _prestigeText = Ui.AmountField(Ui.Line(34), _prestigeText, "AcademiaPrestige", out enter);
+                Ui.Text(Ui.Line(40), prestige == NoFunds ? "–" : prestige.ToString(), 30, Ui.Chalk, TextAnchor.MiddleLeft, true);
                 Ui.Space(6);
-                if ((Ui.Button(Ui.Line(32), T("Set prestige"), false, loaded) || (enter && loaded))) SetPrestigeValue();
+                Rect[] p = Ui.Row(42, 1.2f, 1);
+                _prestigeText = Ui.AmountField(p[0], _prestigeText, "AcademiaPrestige", out enter);
+                if (Ui.Button(p[1], T("Set prestige"), false, loaded) || (enter && loaded)) SetPrestigeValue();
                 Ui.EndCard();
             }
 
             if (_sResearchDispatch != null)
             {
-                Ui.Section(Ic.Flask, T("Research"));
+                Ui.Section(T("Research"));
                 Ui.BeginCard();
                 bool done = ResearchDone();
-                Ui.KeyValue(T("All research"), done ? T("Completed") : T("Not completed"), done ? Ui.Good : Ui.Chalk);
-                Ui.Space(6);
-                string label = _researchConfirm ? T("Click again to confirm") : T("Complete all research");
-                if (Ui.Button(Ui.Line(32), label, _researchConfirm, loaded && !done))
+                string label = done ? T("All research completed") : _researchConfirm ? T("Click again to confirm") : T("Complete all research");
+                if (Ui.Button(Ui.Line(40), done ? Ic.Check : Ic.None, label, _researchConfirm, loaded && !done))
                 {
                     if (_researchConfirm) { _researchConfirm = false; CompleteResearch(); }
                     else { _researchConfirm = true; _researchConfirmUntil = Time.unscaledTime + 8f; }
@@ -302,8 +320,7 @@ namespace AcademiaMods
                 Ui.EndCard();
             }
 
-            Ui.Note(T("Changes apply to your save.")
-                + (_cheatKey != KeyCode.None ? " " + T("{0} opens this page.", _cheatKey) : ""), Ui.Dust);
+            CleanPage();
         }
     }
 }

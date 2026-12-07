@@ -8,7 +8,10 @@ namespace AcademiaMods
 {
     public partial class AcademiaMod
     {
-        private const int MAX_TILES_PER_FRAME = 32;
+        // How many tiles one walker may catch up per frame. More keeps walkers in step with
+        // the clock at very high speed, but costs frame time with hundreds of characters.
+        private const int MAX_TILES_PER_FRAME = 12;
+        private const int MAX_TILES_PER_FRAME_LOW_FPS = 4;
 
         private static bool _walkFixOn;
         private static bool _walkFixBroken;
@@ -88,7 +91,7 @@ namespace AcademiaMods
 
         private static bool MoveActionUpdatePrefix(object __instance)
         {
-            if (!_walkFixOn || _walkFixBroken) return true;
+            if (!HighSpeedFixesLive() || _walkFixBroken) return true;
             bool touched = false;
             try
             {
@@ -97,7 +100,8 @@ namespace AcademiaMods
                 _cTimerUpdate(timer);
                 touched = true;
 
-                for (int i = 0; i < MAX_TILES_PER_FRAME; i++)
+                int maxTiles = _fpsThrottled ? MAX_TILES_PER_FRAME_LOW_FPS : MAX_TILES_PER_FRAME;
+                for (int i = 0; i < maxTiles; i++)
                 {
                     float p = _gTPolled(timer);
                     float c = _gTCountdown(timer);

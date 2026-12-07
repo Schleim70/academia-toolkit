@@ -16,16 +16,16 @@ namespace AcademiaMods
             int damaged = CountDamaged();
             if (damaged < 0)
             {
-                Ui.Note(_repairInitDone && !_repairApiOk
-                    ? T("Repairing doesn't work with this game version. See the MelonLoader log.")
-                    : T("Load a save first."), Ui.Dust);
+                if (_repairInitDone && !_repairApiOk) Ui.Note(T("Repairing doesn't work with this game version. See the MelonLoader log."), Ui.Warn);
+                else Ui.Empty(T("Load a save first."));
                 return;
             }
             Ui.BeginCard();
-            Ui.KeyValue(T("Broken or nearly broken"), damaged.ToString(), damaged > 0 ? Ui.Warn : Ui.Good);
-            Ui.KeyValue(T("Repair cost"), "$" + FormatMoney(_cachedCost), damaged > 0 ? Ui.Chalk : Ui.Dust);
-            Ui.Space(6);
-            if (Ui.Button(Ui.Line(38), T("Repair everything"), damaged > 0, damaged > 0)) RepairAll();
+            Ui.Text(Ui.Line(54), damaged.ToString(), 44, damaged > 0 ? Ui.Warn : Ui.Good, TextAnchor.MiddleLeft, true);
+            Ui.Text(Ui.Line(22), T("Broken or nearly broken"), 14, Ui.Dust, TextAnchor.MiddleLeft, false);
+            Ui.Space(14);
+            string label = T("Repair everything") + (damaged > 0 ? "  ·  $" + FormatMoney(_cachedCost) : "");
+            if (Ui.Button(Ui.Line(44), label, true, damaged > 0)) RepairAll();
             Ui.EndCard();
         }
 
@@ -153,11 +153,14 @@ namespace AcademiaMods
             return _cachedDamaged;
         }
 
-        private static void RemoveRepairTask(object d)
+        // Same steps as the game's Durability.RemoveTask (release the worker, drop the job), but
+        // without its Repair() call, which would skip the bookkeeping of the REPAIRED_OBJECT signal.
+        // Returns false if the job could not be removed; the object is then left for a worker.
+        private static bool RemoveRepairTask(object d)
         {
-            if (_durTask == null) return;
+            if (_durTask == null) return true;
             object task = _durTask.GetValue(d);
-            if (task == null) return;
+            if (task == null) return true;
             try
             {
                 MethodInfo getDoer = AccessTools.Method(task.GetType(), "get_Doer");
@@ -177,11 +180,17 @@ namespace AcademiaMods
                         foreach (MethodInfo mi in tm.GetType().GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
                             if (mi.Name == "RemoveTask" && mi.GetParameters().Length == 1
                                 && mi.GetParameters()[0].ParameterType.IsAssignableFrom(task.GetType())) { remove = mi; break; }
-                    if (remove != null) remove.Invoke(tm, new object[] { task });
+                    if (remove == null) { MelonLogger.Warning("Repair: RemoveTask not found, object skipped."); return false; }
+                    remove.Invoke(tm, new object[] { task });
                 }
             }
-            catch (Exception e) { MelonLogger.Warning("Repair: could not remove a repair job: " + e.Message); }
+            catch (Exception e)
+            {
+                MelonLogger.Warning("Repair: could not remove a repair job: " + (e.InnerException ?? e).Message);
+                return false;
+            }
             _durTask.SetValue(d, null);
+            return true;
         }
 
         private void RepairAll()
@@ -206,7 +215,7 @@ namespace AcademiaMods
                     int c = _durRepairCost != null ? (int)_durRepairCost.Invoke(d, null) : 0;
                     if (funds != NoFunds && c > 0 && funds < c) { skippedMoney++; continue; }
 
-                    RemoveRepairTask(d);
+                    if (!RemoveRepairTask(d)) { failed++; continue; }
                     object view = _durView.Invoke(d, null);
                     if (view as UnityEngine.Object)
                     {

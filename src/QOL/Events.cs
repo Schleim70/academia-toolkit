@@ -311,31 +311,27 @@ namespace AcademiaMods
             }
             bool choose = _autoChooseEntry.Value;
 
-            Ui.BeginCard();
-            SaveToggle(_autoAcceptEntry, _evCat, T("Accept automatically"),
-                T("No prestige lost to expired events"), Ic.Check);
-            SaveToggle(_freezePopupEntry, _evCat, T("Stop the countdown"),
-                T("The popup no longer expires"), Ic.Clock);
-            SaveToggle(_pauseDuringEventEntry, _evCat, T("Pause the game meanwhile"),
-                T("While the event window is open"), Ic.Lock);
-            Ui.EndCard();
+            Ui.BeginList();
+            SaveToggle(_autoAcceptEntry, _evCat, T("Accept automatically"), T("No prestige lost to expired events"));
+            SaveToggle(_freezePopupEntry, _evCat, T("Stop the countdown"), T("The popup no longer expires"));
+            SaveToggle(_pauseDuringEventEntry, _evCat, T("Pause the game meanwhile"), T("While the event window is open"));
+            Ui.EndList();
 
-            Ui.BeginCard();
+            Ui.BeginList();
             SaveToggle(_autoChooseEntry, _evCat, T("Choose an option for me"), null);
             if (choose)
             {
-                bool best = !"first".Equals((_choiceEntry.Value ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
-                Rect[] c = Ui.Row(30, 1, 1);
-                if (Ui.Button(c[0], T("Best chance"), best)) { _choiceEntry.Value = "Best"; _evCat.SaveToFile(false); }
-                if (Ui.Button(c[1], T("First option"), !best)) { _choiceEntry.Value = "First"; _evCat.SaveToFile(false); }
-                Ui.Space(4);
+                int cur = "first".Equals((_choiceEntry.Value ?? "").Trim(), StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                int pick = Ui.Segment(Ui.Line(38), new string[] { T("Best chance"), T("First option") }, null, cur);
+                if (pick >= 0 && pick != cur) { _choiceEntry.Value = pick == 1 ? "First" : "Best"; _evCat.SaveToFile(false); }
+                Ui.Space(10);
             }
             SaveToggle(_autoCloseEntry, _evCat, T("Close the result for me"), null);
-            Ui.EndCard();
+            if (choose) Ui.KeyValue(T("Decided automatically"), _eventsAutoHandled.ToString(), Ui.Chalk);
+            Ui.EndList();
 
             if (choose)
             {
-                Ui.KeyValue(T("Decided automatically"), _eventsAutoHandled.ToString(), Ui.Chalk);
                 if (_lastEventText.Length > 0) Ui.Note(_lastEventText, Ui.Dust);
                 Ui.Note(T("If you can't afford any option, the window stays open."), Ui.Dust);
             }

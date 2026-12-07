@@ -68,9 +68,9 @@ namespace AcademiaMods
                 _loadPatchedSites = 0;
                 HarmonyInstance.Patch(moveNext, null, null,
                     new HarmonyMethod(typeof(AcademiaMod), "LoadBatchTranspiler"));
-                if (_loadPatchedSites == 0)
+                if (_loadPatchedSites != 1)
                 {
-                    LoggerInstance.Warning("No matching spot in " + typeName + "." + coroutine);
+                    LoggerInstance.Warning("No unique matching spot in " + typeName + "." + coroutine + ", left unchanged");
                     return 0;
                 }
                 return 1;
@@ -107,13 +107,20 @@ namespace AcademiaMods
             if (original == null || !_loadTargets.TryGetValue(original, out target)) return list;
             MethodInfo limit = AccessTools.Method(typeof(AcademiaMod), "LoadBatchLimit");
             MethodInfo divisor = AccessTools.Method(typeof(AcademiaMod), "LoadBatchDivisor");
+
+            // Every loop patched here has exactly one batch check ("count < N" or "i % N").
+            // If the game code looks different, the constant could also be game logic, so the
+            // method is left untouched instead of guessing which match is the batch counter.
+            int found = 0;
+            for (int i = 0; i < list.Count - 1; i++)
+                if (BatchSite(list, i, target.Key) != null) found++;
+            if (found != 1) return list;
+
             for (int i = 0; i < list.Count - 1; i++)
             {
-                int? v = LdcInt(list[i]);
-                if (v == null || v.Value != target.Key) continue;
-                OpCode next = list[i + 1].opcode;
-                MethodInfo helper = next == OpCodes.Clt ? limit : next == OpCodes.Rem ? divisor : null;
-                if (helper == null) continue;
+                OpCode? next = BatchSite(list, i, target.Key);
+                if (next == null) continue;
+                MethodInfo helper = next.Value == OpCodes.Clt ? limit : divisor;
 
                 list.Insert(i + 1, new CodeInstruction(target.Value ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0));
                 list.Insert(i + 2, new CodeInstruction(OpCodes.Call, helper));
@@ -121,6 +128,15 @@ namespace AcademiaMods
                 _loadPatchedSites++;
             }
             return list;
+        }
+
+        private static OpCode? BatchSite(List<CodeInstruction> list, int i, int size)
+        {
+            int? v = LdcInt(list[i]);
+            if (v == null || v.Value != size) return null;
+            OpCode next = list[i + 1].opcode;
+            if (next == OpCodes.Clt || next == OpCodes.Rem) return next;
+            return null;
         }
 
         private static bool LoadBoostActive(bool gated)

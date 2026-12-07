@@ -245,6 +245,14 @@ namespace AcademiaMods
             return go.name;
         }
 
+        // The game keeps a hidden name field focused in its main menu. F keys never write text,
+        // so a text field of the game does not block them.
+        private static bool KeyIsTyping(KeyCode k)
+        {
+            string target = TypingTarget();
+            return target != null && (target == "mod field" || k < KeyCode.F1 || k > KeyCode.F15);
+        }
+
         private static Vector2 _guiMouse;
         private static bool _guiMouseKnown;
         private static int _lastGuiClickFrame = -100;

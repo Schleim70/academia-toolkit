@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -13,7 +12,7 @@ namespace AcademiaMods
 {
     public partial class AcademiaMod
     {
-        private const int MenuVersion = 1;
+        private const int MenuVersion = 2;
         private const string BusKey = "AcademiaModMenu.v1";
         private const string SettingsPage = "#settings";
         private const string ModsPage = "#mods";
@@ -27,15 +26,20 @@ namespace AcademiaMods
 
         private MelonPreferences_Category _menuCat;
         private MelonPreferences_Entry<float> _btnXEntry, _btnYEntry, _menuScaleEntry;
-        private MelonPreferences_Entry<bool> _showButtonEntry, _menuToastEntry;
+        private MelonPreferences_Entry<bool> _showButtonEntry, _menuToastEntry, _motionEntry;
         private MelonPreferences_Entry<string> _menuKeyEntry, _languageEntry, _pageEntry;
         private KeyCode _menuKey = KeyCode.F8;
         private string _menuKeyName;
         private bool _menuOpen;
         private string _page;
         private Rect _btnRect, _panelRect;
-        private float _panelH, _contentH = 200f;
-        private Vector2 _scroll, _grab;
+        private float _contentH = 200f, _scroll, _scrollTo, _barGrab;
+        private float _openT, _pageT = 1f, _btnT, _toastT, _toastW;   // animation states
+        private Vector2 _grab, _btnPivot, _pageFrom;
+        private Hashtable _nextTab;
+        private int _nextTabIndex;
+        private float _nextTabDir;
+        private static readonly Action PopupAction = Ui.Popup;
         private bool _dragged;
         private readonly Dictionary<string, int> _pageErrors = new Dictionary<string, int>();
 
@@ -62,6 +66,9 @@ namespace AcademiaMods
             _me["enabled"] = new Func<bool>(delegate { return _enabledEntry.Value; });
             _me["setEnabled"] = new Action<bool>(delegate (bool v) { _enabledEntry.Value = v; _enabledEntry.Category.SaveToFile(false); if (!v) DisableNow(); });
             _me["badge"] = new Func<string>(delegate { return _problem == null ? ModBadge() : null; });
+            // Since menu version 2: tabs of the page and the open one. Older menus ignore both.
+            _me["tabs"] = new Func<string[]>(delegate { return _problem == null ? ModTabs() : null; });
+            _me["tab"] = 0;
             Mods().Add(_me);
 
             HarmonyLib.Harmony menuHarmony = new HarmonyLib.Harmony("AcademiaModMenu." + ModId);
@@ -98,7 +105,7 @@ namespace AcademiaMods
         {
             if (__result || _instance == null || !IsHost()) return;
             Vector2 p = CurrentGuiMouse();
-            if (_instance._btnRect.Contains(p) || _instance._panelRect.Contains(p)) __result = true;
+            if (_instance._btnRect.Contains(p) || (_instance._menuOpen && _instance._panelRect.Contains(p))) __result = true;
         }
 
         private static void Toast(string text, Color color)
@@ -116,12 +123,7 @@ namespace AcademiaMods
 
         private static void SaveToggle(MelonPreferences_Entry<bool> entry, MelonPreferences_Category cat, string label, string hint)
         {
-            SaveToggle(entry, cat, label, hint, Ic.None);
-        }
-
-        private static void SaveToggle(MelonPreferences_Entry<bool> entry, MelonPreferences_Category cat, string label, string hint, Ic icon)
-        {
-            bool v = Ui.Toggle(entry.Value, label, hint, icon, Ui.Dust);
+            bool v = Ui.Toggle(entry.Value, label, hint);
             if (v == entry.Value) return;
             entry.Value = v;
             cat.SaveToFile(false);
@@ -129,16 +131,29 @@ namespace AcademiaMods
 
         private void DrawMyPage()
         {
-            object scale = _bus["scale"];
+            object scale = _bus["scale"], height = _bus["winH"];
+            Ui.Motion = !(_bus["motion"] is bool) || (bool)_bus["motion"];
+            Ui.Block = _bus["block"] is bool && (bool)_bus["block"];
+            if (height is float) Ui.WindowHeight = (float)height;
             Ui.Begin(scale is float ? (float)scale : 1f);
             Ui.Accent = ModAccent;
-            if (_problem == null) { ModPage(); return; }
+            DrawMyPageContent();
+            _bus["overlay"] = Ui.PopupOpen ? PopupAction : null;
+        }
+
+        private void DrawMyPageContent()
+        {
+            if (_problem == null)
+            {
+                ModPage(_me["tab"] is int ? (int)_me["tab"] : 0);
+                return;
+            }
             if (_problem == "off")
             {
-                Ui.BeginCard();
+                Ui.BeginList();
                 bool on = Ui.Toggle(_enabledEntry.Value, T("Enabled"), T("Takes effect after a restart"));
                 if (on != _enabledEntry.Value) { _enabledEntry.Value = on; _enabledEntry.Category.SaveToFile(false); Toast(T("Restart the game to apply"), Ui.Good); }
-                Ui.EndCard();
+                Ui.EndList();
                 Ui.Note(T("This mod is switched off."), Ui.Dust);
                 return;
             }
@@ -176,6 +191,7 @@ namespace AcademiaMods
             _menuScaleEntry = _menuCat.CreateEntry<float>("Scale", 1f, null, "Menu size (0.7 - 1.8)");
             _showButtonEntry = _menuCat.CreateEntry<bool>("ShowButton", true, null, "Show the round button (the menu key always works)");
             _menuToastEntry = _menuCat.CreateEntry<bool>("ShowToasts", true, null, "Short messages at the top of the screen");
+            _motionEntry = _menuCat.CreateEntry<bool>("Animations", true, null, "Animations in the menu");
             _menuKeyEntry = _menuCat.CreateEntry<string>("MenuKey", "F8", null, "Key that opens the menu (Unity KeyCode name)");
             _languageEntry = _menuCat.CreateEntry<string>("Language", "en", null, "Language code: en, de, es, fr, pt, ru, it, pl, tr, zh");
             _pageEntry = _menuCat.CreateEntry<string>("LastPage", "", null, "Internal: last opened page");
@@ -208,6 +224,7 @@ namespace AcademiaMods
         {
             if (!IsHost()) return;
             EnsureMenuPrefs();
+            CaptureFromInput();
             if (_menuKeyEntry.Value != _menuKeyName)
             {
                 _menuKeyName = _menuKeyEntry.Value;
@@ -224,13 +241,14 @@ namespace AcademiaMods
 
         private void MenuKeyPressed()
         {
-            if (FirstReport(_menuKey) && TypingTarget() == null) _menuOpen = !_menuOpen;
+            if (FirstReport(_menuKey) && !KeyIsTyping(_menuKey)) _menuOpen = !_menuOpen;
         }
 
         private void OpenPage(string id)
         {
             _page = id;
-            _scroll = Vector2.zero;
+            _scroll = _scrollTo = 0f;
+            _bus["overlay"] = null;
             _pageErrors.Remove(id);
             _pageEntry.Value = id;
         }
@@ -246,56 +264,81 @@ namespace AcademiaMods
         {
             if (!IsHost() || _menuCat == null) return;
             Event e = Event.current;
-            if (!_menuOpen && Ui.Typing) { Ui.Typing = false; _bus["typing"] = false; GUI.FocusControl(""); }
+            if (!_menuOpen)
+            {
+                _bus["overlay"] = null;
+                if (_bus["typing"] is bool && (bool)_bus["typing"]) { _bus["typing"] = false; GUI.FocusControl(""); }
+            }
+            if (_bindId != null && e.rawType == EventType.KeyDown) CaptureKey(e.keyCode);
             if (GuiKeyDown(e, _menuKey)) MenuKeyPressed();
 
             float scale = Mathf.Clamp(_menuScaleEntry.Value, 0.7f, 1.8f) * Mathf.Clamp(Screen.height / 1080f, 0.8f, 2.5f);
             _bus["scale"] = scale;
+            _bus["motion"] = _motionEntry.Value;
+            Ui.Motion = _motionEntry.Value;
             Ui.Begin(scale);
+            Ui.Accent = Ui.Gold;
 
-            DrawToast();
             UpdateTitleState();
             if (_mlTarget != null) DrawLoadedLabel();
             LayoutMenu();
             if (_showButtonEntry.Value || _menuOpen) DrawMenuButton();
             else _btnRect = new Rect();
-            if (_panelRect.width > 0f) GUI.Window(MenuWindowId, _panelRect, DrawPanel, GUIContent.none, GUIStyle.none);
+            if (_panelRect.width > 0f)
+            {
+                // The window grows out of the round button.
+                Matrix4x4 matrix = GUI.matrix;
+                Color color = GUI.color;
+                if (_openT < 1f)
+                {
+                    float s = Mathf.Lerp(0.92f, 1f, _openT);
+                    Vector3 p = new Vector3(_btnPivot.x, _btnPivot.y, 0f);
+                    GUI.matrix = matrix * Matrix4x4.TRS(p, Quaternion.identity, Vector3.one)
+                        * Matrix4x4.Scale(new Vector3(s, s, 1f)) * Matrix4x4.TRS(-p, Quaternion.identity, Vector3.one);
+                }
+                GUI.color = new Color(1f, 1f, 1f, _openT);
+                Ui.Shadow(_panelRect, Ui.S(34), 0.42f);
+                GUI.color = color;
+                GUI.Window(MenuWindowId, _panelRect, DrawPanel, GUIContent.none, GUIStyle.none);
+                GUI.matrix = matrix;
+            }
+            DrawToast();
         }
 
         private void DrawToast()
         {
-            if (!_menuToastEntry.Value || !(_bus["toastUntil"] is float)) return;
-            float left = (float)_bus["toastUntil"] - Time.unscaledTime;
+            if (Event.current.type != EventType.Repaint) return;
             string text = _bus["toast"] as string;
-            if (left <= 0f || string.IsNullOrEmpty(text)) return;
-            float w = Ui.TextWidth(text, 20) + Ui.S(40), a = Mathf.Clamp01(left / 0.3f);
-            Rect r = new Rect(Mathf.Round((Screen.width - w) / 2f), Ui.S(108), w, Ui.S(44));
-            Color bg = Ui.Board, fg = (Color)_bus["toastColor"];
-            bg.a *= a;
-            fg.a *= a;
-            Ui.Fill(r, bg, r.height / 2f);
-            Ui.Text(r, text, 20, fg, TextAnchor.MiddleCenter, true);
+            bool on = _menuToastEntry.Value && !string.IsNullOrEmpty(text)
+                && _bus["toastUntil"] is float && (float)_bus["toastUntil"] > Time.unscaledTime;
+            _toastT = Ui.Approach(_toastT, on ? 1f : 0f, on ? 18f : 12f);
+            if (_toastT <= 0.01f || string.IsNullOrEmpty(text)) return;
+            float w = Ui.TextWidth(text, 18) + Ui.S(48);
+            _toastW = on && _toastT > 0.05f ? Ui.Approach(_toastW, w, 20f) : w;
+            Rect r = new Rect(Mathf.Round((Screen.width - _toastW) / 2f), Ui.S(108) - (1f - _toastT) * Ui.S(22), _toastW, Ui.S(46));
+            Color old = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, _toastT);
+            Ui.Shadow(r, Ui.S(18), 0.45f);
+            Ui.Fill(r, Ui.Board, r.height / 2f);
+            Ui.Text(new Rect(r.center.x - w / 2f, r.y, w, r.height), text, 18, (Color)_bus["toastColor"], TextAnchor.MiddleCenter, true);
+            GUI.color = old;
         }
 
         private void LayoutMenu()
         {
-            float b = Ui.S(60), m = Ui.S(8), w = Ui.S(380);
+            float b = Ui.S(60), m = Ui.S(8);
             _btnRect = new Rect(
                 Mathf.Round(Mathf.Clamp(_btnXEntry.Value * Screen.width, m, Mathf.Max(m, Screen.width - b - m))),
                 Mathf.Round(Mathf.Clamp(_btnYEntry.Value * Screen.height, m, Mathf.Max(m, Screen.height - b - m))), b, b);
+            _btnPivot = _btnRect.center;
 
-            float railH = Ui.S(46) * (Mods().Count + 3) + Ui.S(20);
-            float full = Mathf.Min(Screen.height - m * 2, Mathf.Max(railH, _contentH + Ui.S(54)));
-            if (Event.current.type == EventType.Repaint)
-            {
-                float target = _menuOpen ? full : 0f;
-                _panelH = Mathf.Lerp(_panelH, target, 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime));
-                if (Mathf.Abs(_panelH - target) < 1f) _panelH = target;
-            }
-            if (!_menuOpen && _panelH < 1f) { _panelRect = new Rect(); return; }
+            if (Event.current.type == EventType.Repaint) _openT = Ui.Approach(_openT, _menuOpen ? 1f : 0f, _menuOpen ? 18f : 26f);
+            if (!_menuOpen && _openT < 0.02f) { _openT = 0f; _panelRect = new Rect(); return; }
+            float w = Mathf.Min(Ui.S(680), Screen.width - m * 2f), h = Mathf.Min(Ui.S(512), Screen.height - m * 2f), gap = Ui.S(14);
             bool right = _btnRect.center.x < Screen.width / 2f;
-            _panelRect = new Rect(right ? _btnRect.xMax + m : _btnRect.x - m - w,
-                Mathf.Clamp(_btnRect.y, m, Mathf.Max(m, Screen.height - full - m)), w, Mathf.Max(1f, Mathf.Round(_panelH)));
+            float x = right ? _btnRect.xMax + gap : _btnRect.x - gap - w;
+            _panelRect = new Rect(Mathf.Round(Mathf.Clamp(x, m, Screen.width - w - m)),
+                Mathf.Round(Mathf.Clamp(_btnRect.y, m, Screen.height - h - m)), w, h);
         }
 
         private void DrawMenuButton()
@@ -330,25 +373,31 @@ namespace AcademiaMods
             }
             if (e.type != EventType.Repaint) return;
 
-            Rect shadow = _btnRect;
-            shadow.y += Ui.S(3);
-            Ui.Fill(shadow, new Color(0f, 0f, 0f, 0.3f), shadow.width / 2f);
-            Ui.Fill(_btnRect, Ui.Chalk, _btnRect.width / 2f);
-            Ui.Fill(Inset(_btnRect, Ui.S(3)), _menuOpen || _btnRect.Contains(e.mousePosition) ? Ui.KeyHover : Ui.Key, _btnRect.width / 2f);
-            GUI.DrawTexture(Inset(_btnRect, Ui.S(6)), LoadIcon("button.png", ref _buttonTex), ScaleMode.ScaleToFit, true);
+            bool held = GUIUtility.hotControl == id;
+            _btnT = Ui.Approach(_btnT, held && !_dragged ? -1f : _btnRect.Contains(e.mousePosition) || held ? 1f : 0f, 20f);
+            Rect r = Inset(_btnRect, -Ui.S(3) * _btnT);
+            float rad = _btnRect.width;
+            Ui.Shadow(r, Ui.S(12), 0.45f);
+            Ui.Fill(r, Color.Lerp(Ui.Chalk, Ui.Gold, _openT), rad);
+            Ui.Fill(Inset(r, Ui.S(3)), Color.Lerp(Ui.Board, Ui.Key, Mathf.Clamp01(_btnT)), rad);
+            Ui.Picture(Inset(r, Ui.S(8)), LoadIcon("button.png", ref _buttonTex), Color.white);
 
             foreach (Hashtable m in Mods())
             {
-                string badge = null;
-                try { badge = ((Func<string>)m["badge"])(); }
-                catch { }
+                string badge = Badge(m);
                 if (string.IsNullOrEmpty(badge)) continue;
-                float w = Mathf.Max(Ui.S(30), Ui.TextWidth(badge, 12) + Ui.S(12));
-                Rect r = new Rect(Mathf.Round(_btnRect.center.x - w / 2f), _btnRect.yMax - Ui.S(11), w, Ui.S(19));
-                Ui.Fill(r, (Color)m["accent"], r.height / 2f);
-                Ui.Text(r, badge, 12, Color.white, TextAnchor.MiddleCenter, true);
+                float w = Mathf.Max(Ui.S(34), Ui.TextWidth(badge, 13) + Ui.S(14));
+                Rect b = new Rect(Mathf.Round(_btnRect.center.x - w / 2f), _btnRect.yMax - Ui.S(11), w, Ui.S(21));
+                Ui.Fill(b, (Color)m["accent"], b.height / 2f);
+                Ui.Text(b, badge, 13, Ui.Rail, TextAnchor.MiddleCenter, true);
                 break;
             }
+        }
+
+        private static string Badge(Hashtable m)
+        {
+            try { return ((Func<string>)m["badge"])(); }
+            catch { return null; }
         }
 
         private static Rect Inset(Rect r, float d)
@@ -356,91 +405,173 @@ namespace AcademiaMods
             return new Rect(r.x + d, r.y + d, r.width - d * 2f, r.height - d * 2f);
         }
 
+        // ---------------------------------------------------------------- window
+
         private void DrawPanel(int windowId)
         {
+            Event e = Event.current;
+            GUI.color = new Color(1f, 1f, 1f, _openT);
+            if (e.type == EventType.Layout && _nextTab != null)
+            {
+                _nextTab["tab"] = _nextTabIndex;
+                _nextTab = null;
+                StartPage(new Vector2(_nextTabDir, 0f));
+            }
             string page = CurrentPage();
-            float w = _panelRect.width, h = _panelRect.height, rail = Ui.S(60), head = Ui.S(46);
-            Ui.Fill(new Rect(0, 0, w, h), Ui.Board, Ui.S(14));
-            Ui.Fill(new Rect(0, 0, rail, h), Ui.Rail, Ui.S(14));
+            float w = _panelRect.width, h = _panelRect.height, rail = Ui.S(196), r = Ui.S(16);
 
-            Hashtable current = null;
-            float y = Ui.S(10), cellH = Ui.S(46), icon = Ui.S(34);
-            Rect modsCell = new Rect(0, y, rail, cellH);
-            bool modsActive = page == ModsPage;
-            if (modsActive) Ui.Fill(new Rect(0, y + Ui.S(9), Ui.S(4), Ui.S(28)), Ui.Chalk, Ui.S(2));
-            DrawGridIcon(modsCell, modsActive || Ui.Hover(modsCell) ? Ui.Chalk : Ui.Dust);
-            if (Ui.Click(modsCell)) { _mlChanged = false; OpenPage(ModsPage); }
-            y += cellH;
-            foreach (Hashtable m in Mods())
-            {
-                string id = (string)m["id"];
-                bool active = id == page;
-                if (active) current = m;
-                Rect cell = new Rect(0, y, rail, cellH);
-                if (active) Ui.Fill(new Rect(0, y + Ui.S(9), Ui.S(4), Ui.S(28)), (Color)m["accent"], Ui.S(2));
-                if (Event.current.type == EventType.Repaint)
-                {
-                    Color old = GUI.color;
-                    GUI.color = new Color(1f, 1f, 1f, active || Ui.Hover(cell) ? 1f : 0.6f);
-                    GUI.DrawTexture(new Rect(Mathf.Round((rail - icon) / 2f), y + Ui.S(6), icon, icon),
-                        ((Func<Texture2D>)m["icon"])(), ScaleMode.ScaleToFit, true);
-                    GUI.color = old;
-                }
-                if (Ui.Click(cell)) OpenPage(id);
-                y += cellH;
-            }
-            Rect gear = new Rect(0, Mathf.Max(y + cellH, h - Ui.S(52)), rail, cellH);
-            Rect keysCell = new Rect(0, gear.y - cellH, rail, cellH);
-            bool keysActive = page == KeysPage;
-            if (keysActive) Ui.Fill(new Rect(0, keysCell.y + Ui.S(9), Ui.S(4), Ui.S(28)), Ui.Chalk, Ui.S(2));
-            DrawKeysIcon(keysCell, keysActive || Ui.Hover(keysCell) ? Ui.Chalk : Ui.Dust);
-            if (Ui.Click(keysCell)) { _bindId = null; OpenPage(KeysPage); }
-            if (page == SettingsPage) Ui.Fill(new Rect(0, gear.y + Ui.S(9), Ui.S(4), Ui.S(28)), Ui.Chalk, Ui.S(2));
-            DrawSlidersIcon(gear, page == SettingsPage || Ui.Hover(gear) ? Ui.Chalk : Ui.Dust);
-            if (Ui.Click(gear)) OpenPage(SettingsPage);
+            // An open dropdown list lies above everything, so it gets the mouse first.
+            Action overlay = _bus["overlay"] as Action;
+            _bus["winH"] = h;
+            _bus["block"] = overlay != null;
+            Ui.WindowHeight = h;
+            Ui.Block = overlay != null;
+            if (overlay != null && e.type != EventType.Repaint && e.type != EventType.Layout) overlay();
 
-            string title = current == null ? (page == ModsPage ? T("Installed mods") : page == KeysPage ? T("Hotkeys") : T("Menu settings")) : (string)current["title"];
-            float hx = rail + Ui.S(14);
-            if (current != null && Event.current.type == EventType.Repaint)
-            {
-                float ls = Ui.S(24);
-                GUI.DrawTexture(new Rect(hx, Mathf.Round((head - ls) / 2f), ls, ls), ((Func<Texture2D>)current["icon"])(), ScaleMode.ScaleToFit, true);
-            }
-            if (current != null) hx += Ui.S(32);
-            else if (page == ModsPage)
-            {
-                DrawGridIcon(new Rect(hx, 0, Ui.S(24), head), Ui.Chalk);
-                hx += Ui.S(32);
-            }
-            else if (page == KeysPage)
-            {
-                DrawKeysIcon(new Rect(hx, 0, Ui.S(28), head), Ui.Chalk);
-                hx += Ui.S(36);
-            }
-            Ui.Text(new Rect(hx, 0, w - hx - Ui.S(50), head), title, 17, Ui.Chalk, TextAnchor.MiddleLeft, true);
+            Ui.Fill(new Rect(0, 0, w, h), Ui.Board, r);
+            Ui.Fill(new Rect(0, 0, rail, h), Ui.Rail, r);
+            Ui.Fill(new Rect(rail - r, 0, r, h), Ui.Rail, 1);
+            Ui.Accent = Ui.Gold;
+
+            Hashtable current = DrawNavigation(page, rail, h);
+
+            string title = current != null ? (string)current["title"]
+                : page == ModsPage ? T("Installed mods") : page == KeysPage ? T("Hotkeys") : T("Menu settings");
+            float x = rail + Ui.S(22), head = Ui.S(58);
+            Ui.Text(new Rect(x, 0, w - x - Ui.S(130), head), title, 21, Ui.Chalk, TextAnchor.MiddleLeft, true);
             if (current != null)
-            {
-                string ver = "v" + (string)current["version"];
-                float vw = Ui.TextWidth(title, 17) + Ui.S(10);
-                float pw = Ui.TextWidth(ver, 10) + Ui.S(12);
-                if (hx + vw + pw < w - Ui.S(50))
-                {
-                    Rect pr = new Rect(Mathf.Round(hx + vw), Mathf.Round((head - Ui.S(18)) / 2f), pw, Ui.S(18));
-                    Ui.Fill(pr, Ui.Key, pr.height / 2f);
-                    Ui.Text(pr, ver, 10, Ui.Dust, TextAnchor.MiddleCenter, true);
-                }
-            }
-            Ui.Fill(new Rect(rail + Ui.S(12), head - 1, w - rail - Ui.S(24), Mathf.Max(1, Ui.S(1))), Ui.Key, 1);
-            Rect close = new Rect(w - Ui.S(40), Ui.S(9), Ui.S(28), Ui.S(28));
-            bool closeHot = Ui.Hover(close);
-            if (closeHot) Ui.Fill(close, Ui.Key, Ui.S(7));
-            Ui.Text(close, "×", 20, closeHot ? Ui.Chalk : Ui.Dust, TextAnchor.MiddleCenter, false);
+                Ui.Text(new Rect(x + Ui.TextWidth(title, 21) + Ui.S(10), Ui.S(3), Ui.S(70), head), "v" + (string)current["version"], 13, Ui.Dust, TextAnchor.MiddleLeft, false);
+            Rect close = new Rect(w - Ui.S(48), Ui.S(13), Ui.S(32), Ui.S(32));
+            float hot = Ui.Anim(0x5EED20, Ui.Hover(close) ? 1f : 0f, 18f);
+            Ui.Fill(close, new Color(Ui.Key.r, Ui.Key.g, Ui.Key.b, hot), Ui.S(9));
+            Ui.Icon(close.center, 18, Ic.Close, Color.Lerp(Ui.Dust, Ui.Chalk, hot));
             if (Ui.Click(close)) _menuOpen = false;
 
+            string[] tabs = TabsOf(current);
+            if (tabs != null) head = DrawTabs(current, tabs, x, Ui.S(52), w);
+            Ui.Fill(new Rect(rail, head, w - rail, 1f), Ui.Hairline, 1);
+
+            Rect view = new Rect(rail, head + 1f, w - rail, Mathf.Max(1f, h - head - 1f));
+            DrawPageContent(current, page, view);
+            DrawScrollbar(view);
+
+            if (e.type == EventType.Repaint)
+            {
+                overlay = _bus["overlay"] as Action;
+                if (overlay != null) overlay();
+            }
+            else if (e.type == EventType.MouseDown) { GUI.FocusControl(""); e.Use(); }
+        }
+
+        private static string[] TabsOf(Hashtable m)
+        {
+            Func<string[]> f = m == null || !m.ContainsKey("tabs") ? null : m["tabs"] as Func<string[]>;
+            try { return f == null ? null : f(); }
+            catch { return null; }
+        }
+
+        // Mods at the top, everything about the menu itself at the bottom.
+        private Hashtable DrawNavigation(string page, float rail, float h)
+        {
+            float pad = Ui.S(10), cell = Ui.S(44), gap = Ui.S(4), y = Ui.S(14);
+            List<Hashtable> mods = Mods();
+            Hashtable current = null;
+            string[] own = { ModsPage, KeysPage, SettingsPage };
+            string[] names = { T("Mods"), T("Hotkeys"), T("Settings") };
+            Ic[] icons = { Ic.Grid, Ic.Keys, Ic.Sliders };
+            int total = mods.Count + own.Length;
+            float bottom = Mathf.Max(y + mods.Count * (cell + gap), h - Ui.S(14) - own.Length * (cell + gap) + gap);
+
+            int active = 0;
+            for (int i = 0; i < total; i++)
+                if ((i < mods.Count ? (string)mods[i]["id"] : own[i - mods.Count]) == page) active = i;
+            float ay = active < mods.Count ? y + active * (cell + gap) : bottom + (active - mods.Count) * (cell + gap);
+            Ui.Fill(new Rect(pad, Ui.Anim(0x5EED21, ay, 18f), rail - pad * 2f, cell), Ui.Key, Ui.S(10));
+
+            for (int i = 0; i < total; i++)
+            {
+                bool mod = i < mods.Count, on = i == active;
+                Hashtable m = mod ? mods[i] : null;
+                if (mod && on) current = m;
+                Rect c = new Rect(pad, mod ? y + i * (cell + gap) : bottom + (i - mods.Count) * (cell + gap), rail - pad * 2f, cell);
+                float hot = Ui.Anim(0x5EED30 + i, !on && Ui.Hover(c) ? 1f : 0f, 18f);
+                float sel = Ui.Anim(0x5EED50 + i, on ? 1f : 0f, 16f);
+                Ui.Fill(c, new Color(Ui.Key.r, Ui.Key.g, Ui.Key.b, hot * 0.45f), Ui.S(10));
+                Color fg = Color.Lerp(Ui.Dust, Ui.Chalk, Mathf.Max(hot, sel));
+                bool off = mod && m.ContainsKey("enabled") && !((Func<bool>)m["enabled"])();
+                string side = mod ? (off ? T("Off") : Badge(m)) : null;
+                float sw = string.IsNullOrEmpty(side) ? 0f : Ui.TextWidth(side, 13);
+                if (mod)
+                {
+                    float s = Ui.S(26);
+                    Ui.Picture(new Rect(c.x + Ui.S(9), Mathf.Round(c.center.y - s / 2f), s, s), ((Func<Texture2D>)m["icon"])(),
+                        new Color(1f, 1f, 1f, off ? 0.4f : Mathf.Lerp(0.8f, 1f, Mathf.Max(hot, sel))));
+                }
+                else Ui.Icon(new Vector2(c.x + Ui.S(22), c.center.y), 20, icons[i - mods.Count], fg);
+                Ui.Text(new Rect(c.x + Ui.S(44), c.y, c.width - Ui.S(54) - sw - (sw > 0f ? Ui.S(6) : 0f), c.height),
+                    mod ? (string)m["title"] : names[i - mods.Count], 15, fg, TextAnchor.MiddleLeft, true);
+                if (sw > 0f) Ui.Text(new Rect(c.xMax - Ui.S(10) - sw, c.y, sw, c.height), side, 13, off ? Ui.Dust : (Color)m["accent"], TextAnchor.MiddleRight, true);
+                if (!Ui.Click(c) || on) continue;
+                if (!mod && own[i - mods.Count] == KeysPage) _bindId = null;
+                OpenPage(mod ? (string)m["id"] : own[i - mods.Count]);
+                StartPage(new Vector2(0f, i > active ? 1f : -1f));
+            }
+            return current;
+        }
+
+        private float DrawTabs(Hashtable m, string[] tabs, float x, float y, float w)
+        {
+            float h = Ui.S(40), gap = Ui.S(24), ux = x, uw = 0f;
+            int sel = m["tab"] is int ? Mathf.Clamp((int)m["tab"], 0, tabs.Length - 1) : 0;
+            Color accent = (Color)m["accent"];
+            for (int i = 0; i < tabs.Length; i++)
+            {
+                float tw = Ui.TextWidth(tabs[i], 15);
+                Rect c = new Rect(x - Ui.S(6), y, tw + Ui.S(12), h);
+                if (i == sel) { ux = x; uw = tw; }
+                float hot = Ui.Anim(0x5EED70 + i, i == sel || Ui.Hover(c) ? 1f : 0f, 18f);
+                Ui.Text(new Rect(x, y, tw, h - Ui.S(2)), tabs[i], 15, Color.Lerp(Ui.Dust, Ui.Chalk, hot), TextAnchor.MiddleLeft, true);
+                if (Ui.Click(c) && i != sel)
+                {
+                    _nextTab = m;
+                    _nextTabIndex = i;
+                    _nextTabDir = i > sel ? 1f : -1f;
+                }
+                x += tw + gap;
+            }
+            ux = Ui.Anim(0x5EED22, ux, 18f);
+            uw = Ui.Anim(0x5EED23, uw, 18f);
+            Ui.Fill(new Rect(ux, y + h - Ui.S(3), uw, Ui.S(3)), accent, Ui.S(2));
+            return y + h;
+        }
+
+        private void StartPage(Vector2 from)
+        {
+            _pageT = 0f;
+            _pageFrom = from;
+            _scroll = _scrollTo = 0f;
+            _bus["overlay"] = null;
+        }
+
+        private void DrawPageContent(Hashtable current, string page, Rect view)
+        {
+            Event e = Event.current;
+            float max = Mathf.Max(0f, _contentH - view.height);
+            if (e.type == EventType.ScrollWheel && view.Contains(e.mousePosition)) { _scrollTo += e.delta.y * Ui.S(30); e.Use(); }
+            _scrollTo = Mathf.Clamp(_scrollTo, 0f, max);
+            if (e.type == EventType.Repaint)
+            {
+                _scroll = Mathf.Abs(_scroll - _scrollTo) < 0.5f ? _scrollTo : Ui.Approach(_scroll, _scrollTo, 20f);
+                _pageT = Ui.Approach(_pageT, 1f, 16f);
+            }
+
             Ui.Typing = false;
-            Rect view = new Rect(rail, head, w - rail, Mathf.Max(1f, h - head - Ui.S(4)));
-            GUILayout.BeginArea(view);
-            _scroll = GUILayout.BeginScrollView(_scroll, false, false, GUIStyle.none, GUIStyle.none, GUIStyle.none);
+            Color old = GUI.color;
+            GUI.color = new Color(old.r, old.g, old.b, old.a * _pageT);
+            Vector2 off = _pageFrom * (Ui.S(26) * (1f - _pageT));
+            GUI.BeginGroup(view);
+            GUILayout.BeginArea(new Rect(off.x, off.y, view.width, view.height));
+            GUILayout.BeginScrollView(new Vector2(0f, Mathf.Round(_scroll)), false, false, GUIStyle.none, GUIStyle.none, GUIStyle.none);
             Ui.BeginPage();
             int errors;
             _pageErrors.TryGetValue(page, out errors);
@@ -450,8 +581,18 @@ namespace AcademiaMods
             {
                 try
                 {
-                    if (current == null) { if (page == ModsPage) DrawModsPage(); else if (page == KeysPage) DrawKeysPage(); else DrawMenuSettings(); }
-                    else ((Action)current["draw"])();
+                    if (current != null)
+                    {
+                        if ((int)current["menu"] < 2) _bus["overlay"] = null;
+                        ((Action)current["draw"])();
+                    }
+                    else
+                    {
+                        if (page == ModsPage) DrawModsPage();
+                        else if (page == KeysPage) DrawKeysPage();
+                        else DrawMenuSettings();
+                        _bus["overlay"] = Ui.PopupOpen ? PopupAction : null;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -460,64 +601,94 @@ namespace AcademiaMods
                 }
             }
             Ui.EndPage();
-            _bus["typing"] = Ui.Typing;
-            if (Event.current.type == EventType.Repaint) _contentH = GUILayoutUtility.GetLastRect().height;
+            // The page may come from another DLL with its own Ui class, so ask Unity for the focused field.
+            string field = GUI.GetNameOfFocusedControl();
+            _bus["typing"] = Ui.Typing || Time.unscaledTime < _bindQuiet || (field != null && field.StartsWith("Academia"));
+            if (e.type == EventType.Repaint) _contentH = GUILayoutUtility.GetLastRect().height;
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+            GUI.EndGroup();
+            GUI.color = old;
 
-            if (_panelH + 1f >= Screen.height - Ui.S(8) * 2 && _contentH > view.height + 1f)
-            {
-                float bar = view.height * view.height / _contentH;
-                float pos = (view.height - bar) * Mathf.Clamp01(_scroll.y / (_contentH - view.height));
-                Ui.Fill(new Rect(w - Ui.S(7), view.y + pos, Ui.S(3), bar), Ui.KeyHover, Ui.S(2));
-            }
+            float fade = Ui.S(26);
+            Color board = Ui.Board;
+            board.a = Mathf.Clamp01(_scroll / fade);
+            Ui.EdgeFade(new Rect(view.x, view.y, view.width, fade), board, true);
+            board.a = Mathf.Clamp01((max - _scroll) / fade);
+            Ui.EdgeFade(new Rect(view.x, view.yMax - fade - Ui.S(12), view.width, fade), board, false);
+            if (board.a > 0.003f) Ui.Fill(new Rect(view.x, view.yMax - Ui.S(12), view.width - Ui.S(12), Ui.S(12)), board, 1);
         }
 
-        private static void DrawSlidersIcon(Rect cell, Color c)
+        private void DrawScrollbar(Rect view)
         {
-            float w = Ui.S(22), x = Mathf.Round(cell.center.x - w / 2f), k = Ui.S(7), l = Ui.S(2);
-            float[] knob = { 0.75f, 0.15f, 0.5f };
-            for (int i = 0; i < 3; i++)
+            float max = _contentH - view.height;
+            if (max <= 1f) return;
+            Event e = Event.current;
+            int id = GUIUtility.GetControlID(0x5EED12, FocusType.Passive);
+            EventType t = e.GetTypeForControl(id);
+            float pad = Ui.S(10), track = view.height - pad * 2f, bar = Mathf.Max(Ui.S(36), track * view.height / _contentH), run = track - bar;
+            Rect zone = new Rect(view.xMax - Ui.S(16), view.y + pad, Ui.S(16), track);
+            float at = zone.y + run * Mathf.Clamp01(_scroll / max);
+            if (t == EventType.MouseDown && e.button == 0 && zone.Contains(e.mousePosition))
             {
-                float y = Mathf.Round(cell.center.y + (i - 1) * Ui.S(8));
-                Ui.Fill(new Rect(x, Mathf.Round(y - l / 2f), w, l), c, 1);
-                Ui.Fill(new Rect(Mathf.Round(x + (w - k) * knob[i]), Mathf.Round(y - k / 2f), k, k), c, k / 2f);
+                GUIUtility.hotControl = id;
+                _barGrab = e.mousePosition.y >= at && e.mousePosition.y <= at + bar ? e.mousePosition.y - at : bar / 2f;
+                _scrollTo = Mathf.Clamp01((e.mousePosition.y - _barGrab - zone.y) / run) * max;
+                e.Use();
             }
+            else if (t == EventType.MouseDrag && GUIUtility.hotControl == id)
+            {
+                _scroll = _scrollTo = Mathf.Clamp01((e.mousePosition.y - _barGrab - zone.y) / run) * max;
+                e.Use();
+            }
+            else if (t == EventType.MouseUp && GUIUtility.hotControl == id) { GUIUtility.hotControl = 0; e.Use(); }
+            float hot = Ui.Anim(0x5EED24, GUIUtility.hotControl == id || Ui.Hover(zone) ? 1f : 0f, 18f);
+            float w = Ui.S(4) + Ui.S(3) * hot;
+            Ui.Fill(new Rect(view.xMax - Ui.S(5) - w, at, w, bar), Color.Lerp(Ui.Key, Ui.KeyHover, hot), Ui.S(3));
         }
+
+        // ---------------------------------------------------------------- settings page
 
         private void DrawMenuSettings()
         {
-            Ui.Accent = new Color32(0x5F, 0xA8, 0x92, 0xFF);
-
-            Ui.BeginCard();
-            int d = Ui.Stepper(T("Size"), Mathf.RoundToInt(_menuScaleEntry.Value * 100f) + " %");
+            Ui.BeginList();
+            int lang = Mathf.Max(0, Array.IndexOf(LangCodes, (string)_bus["lang"]));
+            int pick = Ui.Dropdown(T("Language"), null, LangNames, lang);
+            if (pick != lang) SetLanguage(LangCodes[pick]);
+            int d = Ui.Stepper(T("Size"), null, Mathf.RoundToInt(_menuScaleEntry.Value * 100f) + " %");
             if (d != 0)
             {
                 _menuScaleEntry.Value = Mathf.Clamp(Mathf.Round((_menuScaleEntry.Value + d * 0.1f) * 10f) / 10f, 0.7f, 1.8f);
                 SaveMenu();
             }
-            Ui.Space(6);
-            Ui.Section(Ic.None, T("Language"));
-            string lang = (string)_bus["lang"];
-            for (int i = 0; i < LangCodes.Length; i += 3)
-            {
-                if (i > 0) Ui.Space(6);
-                Rect[] c = Ui.Row(30, 1, 1, 1);
-                for (int j = 0; j < 3 && i + j < LangCodes.Length; j++)
-                    if (Ui.Button(c[j], LangNames[i + j], lang == LangCodes[i + j])) SetLanguage(LangCodes[i + j]);
-            }
-            Ui.EndCard();
-
-            Ui.BeginCard();
-            SaveToggle(_showButtonEntry, _menuCat, T("Show round button"),
-                T("Without it, open the menu with {0}", _menuKey));
+            SaveToggle(_motionEntry, _menuCat, T("Animations"), null);
             SaveToggle(_menuToastEntry, _menuCat, T("Short messages"), T("e.g. when the speed changes"));
-            Ui.EndCard();
+            SaveToggle(_showButtonEntry, _menuCat, T("Show round button"),
+                _showButtonEntry.Value ? T("Drag the round button to move it.") : T("Without it, open the menu with {0}", _menuKey));
+            Ui.EndList();
 
+            Ui.Section(T("About"));
             Ui.BeginCard();
-            foreach (Hashtable m in Mods()) Ui.KeyValue((string)m["title"], (string)m["version"], Ui.Chalk);
+            Rect[] b = Ui.Row(38, 1, 1);
+            if (Ui.Button(b[0], Ic.Link, T("Project page"), false, true)) Application.OpenURL(ProjectUrl);
+            if (Ui.Button(b[1], Ic.Link, T("Report a problem"), false, true)) Application.OpenURL(ProjectUrl + "/issues");
+            Ui.Space(8);
+            if (Ui.Button(Ui.Line(38), Ic.Copy, T("Copy info for bug reports"), false, true)) CopyInfo();
             Ui.EndCard();
-            Ui.Note(T("Drag the round button to move it."), Ui.Dust);
         }
+
+        private static void CopyInfo()
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            sb.AppendLine("Academia Toolkit info");
+            foreach (Hashtable m in Mods()) sb.AppendLine((string)m["title"] + " v" + (string)m["version"]);
+            sb.AppendLine("Game " + Application.version + ", Unity " + Application.unityVersion);
+            sb.AppendLine("MelonLoader " + MelonLoader.BuildInfo.Version);
+            sb.AppendLine("Language " + (_bus == null ? "en" : (string)_bus["lang"]));
+            GUIUtility.systemCopyBuffer = sb.ToString();
+            Toast(T("Copied"), Ui.Good);
+        }
+
+        private const string ProjectUrl = "https://github.com/Schleim70/academia-toolkit";
     }
 }

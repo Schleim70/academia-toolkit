@@ -9,18 +9,36 @@ namespace AcademiaMods
     public partial class AcademiaMod
     {
         private string _bindId;
+        private float _bindQuiet;   // hotkeys stay silent until then, so the new key does not act at once
 
-        private static void DrawKeysIcon(Rect cell, Color c)
+        // Keys do not always reach the window, so both the frame update and the GUI events report here.
+        private void CaptureKey(KeyCode k)
         {
-            float w = Ui.S(24), h = Ui.S(15);
-            Rect o = new Rect(Mathf.Round(cell.center.x - w / 2f), Mathf.Round(cell.center.y - h / 2f), w, h);
-            Ui.Fill(o, c, Ui.S(3));
-            Ui.Fill(new Rect(o.x + Ui.S(2), o.y + Ui.S(2), o.width - Ui.S(4), o.height - Ui.S(4)), Ui.Rail, Ui.S(2));
-            float k = Ui.S(3), gx = Ui.S(2), x0 = o.x + Ui.S(5), y0 = o.y + Ui.S(4);
-            for (int r = 0; r < 2; r++)
-                for (int i = 0; i < 4; i++)
-                    Ui.Fill(new Rect(Mathf.Round(x0 + i * (k + gx)), Mathf.Round(y0 + r * (k + gx)), k, k), c, 1);
-            Ui.Fill(new Rect(o.x + Ui.S(7), o.yMax - Ui.S(6), o.width - Ui.S(14), Ui.S(2)), c, 1);
+            if (_bindId == null || k == KeyCode.None || k >= KeyCode.Mouse0) return;
+            string[] id = _bindId.Split('|');
+            _bindId = null;
+            _bindQuiet = Time.unscaledTime + 0.4f;
+            if (k == KeyCode.Escape) { Input.ResetInputAxes(); return; }
+            MelonPreferences_Entry<string> en = KeyEntry(id[0], id[1]);
+            if (en == null) return;
+            en.Value = k == KeyCode.Backspace || k == KeyCode.Delete ? "None" : k.ToString();
+            en.Category.SaveToFile(false);
+        }
+
+        private void CaptureFromInput()
+        {
+            if (_bindId == null) return;
+            if (!_menuOpen || CurrentPage() != KeysPage) { _bindId = null; return; }
+            if (!Input.anyKeyDown) return;
+            for (KeyCode k = KeyCode.Backspace; k < KeyCode.Mouse0; k++)
+                if (Input.GetKeyDown(k)) { CaptureKey(k); return; }
+        }
+
+
+        private static MelonPreferences_Entry<string> KeyEntry(string category, string name)
+        {
+            try { return MelonPreferences.GetEntry<string>(category, name); }
+            catch { return null; }
         }
 
         private static string KeyLabel(string v)
@@ -42,13 +60,11 @@ namespace AcademiaMods
 
         private void DrawKeysPage()
         {
-            Ui.Accent = new Color32(0x5F, 0xA8, 0x92, 0xFF);
-            Event e = Event.current;
             List<string[]> rows = HotkeyRows();
             Dictionary<string, int> used = new Dictionary<string, int>();
             foreach (string[] r in rows)
             {
-                MelonPreferences_Entry<string> en = MelonPreferences.GetEntry<string>(r[1], r[2]);
+                MelonPreferences_Entry<string> en = KeyEntry(r[1], r[2]);
                 string v = en == null ? "none" : (en.Value ?? "none").Trim().ToLowerInvariant();
                 if (v == "none") continue;
                 int n;
@@ -56,12 +72,11 @@ namespace AcademiaMods
                 used[v] = n + 1;
             }
 
-            Ui.Section(Ic.None, T("Hotkeys"));
-            Ui.BeginCard();
+            Ui.BeginList();
             bool duplicate = false;
             foreach (string[] r in rows)
             {
-                MelonPreferences_Entry<string> en = MelonPreferences.GetEntry<string>(r[1], r[2]);
+                MelonPreferences_Entry<string> en = KeyEntry(r[1], r[2]);
                 if (en == null) continue;
                 string id = r[1] + "|" + r[2];
                 bool capturing = _bindId == id;
@@ -69,45 +84,27 @@ namespace AcademiaMods
                 bool twice = cur != "none" && used.ContainsKey(cur) && used[cur] > 1;
                 if (twice) duplicate = true;
 
-                Rect line = Ui.Line(36);
-                Ui.Text(new Rect(line.x, line.y, line.width - Ui.S(130), line.height), T(r[0]), 13, Ui.Chalk, TextAnchor.MiddleLeft, false);
-                Rect pill = new Rect(line.xMax - Ui.S(120), line.y + Ui.S(3), Ui.S(120), Ui.S(30));
-                if (Ui.Button(pill, capturing ? T("Press a key…") : KeyLabel(en.Value), capturing))
+                if (Ui.KeyCap(T(r[0]), capturing ? T("Press a key…") : KeyLabel(en.Value), capturing, twice))
                     _bindId = capturing ? null : id;
-                if (twice && !capturing) Ui.Fill(new Rect(pill.x, pill.yMax - Ui.S(3), pill.width, Ui.S(3)), Ui.Bad, 1);
-                if (capturing)
-                {
-                    Ui.Typing = true;
-                    if (e.type == EventType.KeyDown && e.keyCode != KeyCode.None)
-                    {
-                        KeyCode k = e.keyCode;
-                        e.Use();
-                        if (k != KeyCode.Escape)
-                        {
-                            en.Value = k == KeyCode.Backspace || k == KeyCode.Delete ? "None" : k.ToString();
-                            en.Category.SaveToFile(false);
-                        }
-                        _bindId = null;
-                    }
-                }
+                if (capturing) Ui.Typing = true;
             }
-            Ui.EndCard();
+            Ui.EndList();
 
             Ui.Note(T("Click a key, then press the new key. Backspace turns it off, Esc cancels."), Ui.Dust);
             if (duplicate) Ui.Note(T("A key is used twice."), Ui.Warn);
+            Ui.Note(T("Speed keys 1–9 and 0 stay fixed."), Ui.Dust);
             Ui.Space(4);
-            if (Ui.Button(Ui.Line(32), T("Reset to defaults"), false))
+            if (Ui.Button(Ui.Line(38), T("Reset to defaults"), false))
             {
                 foreach (string[] r in rows)
                 {
-                    MelonPreferences_Entry<string> en = MelonPreferences.GetEntry<string>(r[1], r[2]);
+                    MelonPreferences_Entry<string> en = KeyEntry(r[1], r[2]);
                     if (en == null) continue;
                     en.Value = r[3];
                     en.Category.SaveToFile(false);
                 }
                 _bindId = null;
             }
-            Ui.Note(T("Speed keys 1–9 and 0 stay fixed."), Ui.Dust);
         }
     }
 }

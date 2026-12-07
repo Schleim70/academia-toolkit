@@ -7,7 +7,7 @@ using MelonLoader;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
-[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia Fast Forward", "1.1.0", "Louis")]
+[assembly: MelonInfo(typeof(AcademiaMods.AcademiaMod), "Academia Fast Forward", "1.2.0", "Louis")]
 
 namespace AcademiaMods
 {
@@ -42,7 +42,7 @@ namespace AcademiaMods
         private const string ModId = "fastforward";
         private const string ModTitle = "Fast Forward";
         private const int ModOrder = 10;
-        private static readonly Color ModAccent = new Color32(0xF0, 0x7D, 0x1A, 0xFF);
+        private static readonly Color ModAccent = new Color32(0xFF, 0x96, 0x3A, 0xFF);
 
         private void ModInit()
         {
@@ -66,9 +66,13 @@ namespace AcademiaMods
 
         private void ModOff()
         {
+            ResetHighSpeedFixes();
             _blockGameSpeed = false;
             SetTarget(0);
             if (GameReady() && CurrentScale() > 1.001f) Apply(1);
+            _spare = 0f;
+            _nextPathSync = 0f;
+            try { SyncPathfinding(); } catch { }
         }
 
         private void ModQuit()
@@ -98,6 +102,9 @@ namespace AcademiaMods
             _blockEntry = _cat.CreateEntry<bool>("BlockGameSpeed", true, null,
                 "Block the game's own speed buttons/keys so only the mod sets the speed (pause stays with the game)");
             _blockGameSpeed = _blockEntry.Value;
+            _smartAiEntry = _cat.CreateEntry<bool>("UseSpareFrameTime", true, null,
+                "Use spare frame time for more AI planning, seat assignment and path searches (only while the frame rate holds)");
+            _pathBoostEntry = _smartAiEntry;
 
             List<int> list = new List<int>();
             foreach (string part in _speedsEntry.Value.Split(','))
@@ -160,6 +167,8 @@ namespace AcademiaMods
             try { _setTimeScale.Invoke(__instance, new object[] { s }); }
             catch (Exception e) { MelonLogger.Error("SetTimeScale failed: " + e); return true; }
             finally { _applying = false; }
+            if (Input.anyKeyDown || RecentMouseClick())
+                Toast(T("Speed is set by the mod: {0}x", s), Color.white);
             return false;
         }
 
@@ -228,6 +237,8 @@ namespace AcademiaMods
                 _pendingVanillaScale = 0;
             }
 
+            WatchHitches();
+            UpdateBoost();
             HandleInput();
             UpdatePerf();
             Enforce();
@@ -339,7 +350,7 @@ namespace AcademiaMods
             _lastNonZeroScale = 1;
             if (GameReady() && CurrentScale() > 0.001f) { Apply(1); _pendingVanillaScale = 0; }
             else _pendingVanillaScale = 1;
-            Toast("Normal (1x)", Color.white);
+            Toast(T("Normal") + " (1x)", Color.white);
         }
 
         private void TogglePause()
@@ -349,7 +360,7 @@ namespace AcademiaMods
             if (CurrentScale() > 0.001f)
             {
                 Apply(0);
-                Toast("Pause", new Color(0.6f, 0.75f, 1f));
+                Toast(T("Pause"), new Color(0.6f, 0.75f, 1f));
             }
             else
             {
@@ -365,6 +376,30 @@ namespace AcademiaMods
         private static UnityEngine.Object _aStarHandler;
         private static float _nextPathSync;
         private static bool _pathReflectionTried, _pathReflectionOk;
+
+        // Writes a line to the log when a frame takes far longer than usual, with the GC count,
+        // so stutter can be traced. At most one line every 10 seconds.
+        private static float _hitchAvg = 1f / 60f, _hitchMax, _nextHitchLog;
+        private static int _hitchCount, _hitchGc = -1;
+
+        private void WatchHitches()
+        {
+            float dt = Time.unscaledDeltaTime;
+            if (dt <= 0f || !InGame()) return;
+            int gc = GC.CollectionCount(0);
+            if (_hitchGc < 0) _hitchGc = gc;
+            if (dt > 0.08f && dt > _hitchAvg * 4f) { _hitchCount++; if (dt > _hitchMax) _hitchMax = dt; }
+            else _hitchAvg = Mathf.Lerp(_hitchAvg, dt, 0.05f);
+            if (_hitchCount == 0 || Time.unscaledTime < _nextHitchLog) return;
+            LoggerInstance.Msg("Stutter: " + _hitchCount + " long frame(s), longest " + Mathf.RoundToInt(_hitchMax * 1000f)
+                + " ms, normal " + Mathf.RoundToInt(_hitchAvg * 1000f) + " ms, GC runs " + (gc - _hitchGc)
+                + ", VSync " + QualitySettings.vSyncCount + ", limit " + Application.targetFrameRate + ", speed " + CurrentScale() + "x");
+            _nextHitchLog = Time.unscaledTime + 10f;
+            _hitchCount = 0; _hitchMax = 0f; _hitchGc = gc;
+        }
+
+        private const int MAX_PATH_MULT = 16;
+        private static bool _pathLow;
 
         private void SyncPathfinding()
         {
@@ -382,16 +417,22 @@ namespace AcademiaMods
                     _fNormalExecCount = AccessTools.Field(sysType, "normalExecuteCount");
                 }
                 _pathReflectionOk = _fAStarSystem != null && _fExecCount != null && _fNormalExecCount != null;
+                InitPathBoost(_aStarHandlerType, sysType);
                 if (!_pathReflectionOk) LoggerInstance.Warning("Pathfinding classes not found; budget is not adjusted.");
             }
             if (!_pathReflectionOk || Time.unscaledTime < _nextPathSync) return;
-            _nextPathSync = Time.unscaledTime + 0.25f;
+            _nextPathSync = Time.unscaledTime + 0.1f;
 
             float cur = CurrentScale();
             if (cur < 0.001f) return;
             int s = Mathf.Max(1, Mathf.RoundToInt(cur));
 
-            int mult = s <= 1 ? 1 : Mathf.Max(6, s);
+            // The game itself uses 1 / 3 / 6 path jobs per frame for its three speeds.
+            // Above that more jobs keep walkers moving, but each job costs frame time, so the
+            // extra is capped and dropped back to the game's maximum when the frame rate sinks.
+            if (_fpsSmoothed < 40f) _pathLow = true;
+            else if (_fpsSmoothed > 55f) _pathLow = false;
+            int mult = s <= 1 ? 1 : s <= 2 ? 3 : s <= 6 || _pathLow ? 6 : Mathf.Min(s, MAX_PATH_MULT);
 
             try
             {
@@ -406,7 +447,7 @@ namespace AcademiaMods
                 if (sys != null)
                 {
                     int normal = Mathf.Max(1, (int)_fNormalExecCount.GetValue(sys));
-                    int want = normal * mult;
+                    int want = normal * BoostedEcsMultiplier(sys, normal, mult);
                     if ((int)_fExecCount.GetValue(sys) != want) _fExecCount.SetValue(sys, want);
                 }
 
@@ -417,8 +458,9 @@ namespace AcademiaMods
                         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                     if (p != null && p.CanWrite)
                     {
+                        int jobs = BoostedThreadSearches(queue, mult);
                         object curVal = p.CanRead ? p.GetValue(queue, null) : null;
-                        if (!(curVal is int) || (int)curVal != mult) p.SetValue(queue, mult, null);
+                        if (!(curVal is int) || (int)curVal != jobs) p.SetValue(queue, jobs, null);
                     }
                 }
             }
